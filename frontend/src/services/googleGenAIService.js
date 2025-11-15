@@ -6,13 +6,10 @@ class GoogleAIService {
         this.ai = null;
         this.isConfigured = false;
         this.availableModels = [
-            'gemini-2.5-flash-exp',
-            'gemini-2.5-pro-exp',
             'gemini-2.0-flash',
-            'gemini-2.0-flash-thinking-exp',
-            'gemini-2.0-pro',
             'gemini-1.5-flash',
-            'gemini-1.5-pro'
+            'gemini-1.5-pro',
+            'gemini-2.0-pro'
         ];
         this.currentModelIndex = 0;
         this.lastRequestTime = 0;
@@ -620,6 +617,175 @@ ${topic} represents an important medical condition that requires proper evaluati
             description: this.getModelDescription(this.availableModels[this.currentModelIndex])
         };
     }
+
+    // Simple specialty matching - direct prompt without medical system prompt
+    async matchSymptomsToSpecialty(symptoms, availableSpecialties, patientInfo = {}) {
+        if (!this.isConfigured || !this.ai) {
+            return {
+                success: false,
+                error: 'AI service not configured',
+                fallback: true
+            };
+        }
+
+        try {
+            const modelName = this.availableModels[this.currentModelIndex];
+            const { age, gender } = patientInfo;
+            const specialtyList = availableSpecialties.slice(0, 30).join(', ');
+
+            const prompt = `You are a medical AI assistant helping to match patient symptoms to the most appropriate medical specialty.
+
+PATIENT SYMPTOMS: ${symptoms}
+${age ? `PATIENT AGE: ${age}` : ''}
+${gender ? `PATIENT GENDER: ${gender}` : ''}
+
+AVAILABLE SPECIALTIES (from our database):
+${specialtyList}
+
+INSTRUCTIONS:
+1. Analyze the patient's symptoms carefully
+2. Consider the patient's age if provided
+3. Identify the SINGLE MOST APPROPRIATE specialty from the list above
+4. Respond with ONLY the specialty name (exactly as it appears in the list, in ALL CAPS)
+5. If the exact specialty is not in the list, choose the closest match
+6. Do not include any explanation, just the specialty name
+
+Example responses:
+- "CARDIOLOGY"
+- "PEDIATRICS"
+- "FAMILY PRACTICE"
+
+Your response (specialty name only):`;
+
+            const response = await this.ai.models.generateContent({
+                model: modelName,
+                contents: prompt,
+                generationConfig: {
+                    temperature: 0.1,
+                    topK: 20,
+                    topP: 0.8,
+                    maxOutputTokens: 50, // Short response for just specialty name
+                }
+            });
+
+            return {
+                success: true,
+                response: response.text,
+                fallback: false,
+                model: modelName,
+                timestamp: new Date().toISOString()
+            };
+
+        } catch (error) {
+            console.error('Specialty matching error:', error);
+            return {
+                success: false,
+                error: error.message,
+                fallback: true
+            };
+        }
+    }
+
+    // Predict consultation fee using Gemini AI based on specialty and region
+    async predictConsultationFee(specialty, region, experience = null) {
+        if (!this.isConfigured || !this.ai) {
+            return {
+                success: false,
+                fee: this.getFallbackFee(specialty),
+                fallback: true
+            };
+        }
+
+        try {
+            const modelName = this.availableModels[this.currentModelIndex];
+            
+            const prompt = `You are a healthcare cost estimation AI. Predict the average consultation fee for a medical specialist.
+
+SPECIALTY: ${specialty}
+REGION/LOCATION: ${region}
+${experience ? `EXPERIENCE: ${experience} years` : ''}
+
+Based on current US healthcare market rates for ${specialty} in ${region}, provide:
+1. A realistic average consultation fee in USD (just the number, no currency symbol)
+2. Consider factors like:
+   - Specialty complexity and demand
+   - Regional cost of living
+   - Typical insurance reimbursement rates
+   - Market rates for this specialty
+
+Respond with ONLY a number between 50 and 500 representing the average consultation fee in USD.
+Example responses: 150, 200, 275, 120
+
+Your response (number only):`;
+
+            const response = await this.ai.models.generateContent({
+                model: modelName,
+                contents: prompt,
+                generationConfig: {
+                    temperature: 0.3,
+                    topK: 20,
+                    topP: 0.8,
+                    maxOutputTokens: 10,
+                }
+            });
+
+            let fee = parseInt(response.text.trim().replace(/[^0-9]/g, ''));
+            
+            // Validate and clamp the fee
+            if (isNaN(fee) || fee < 50) fee = this.getFallbackFee(specialty);
+            if (fee > 500) fee = 500;
+            if (fee < 50) fee = 50;
+
+            console.log(`💰 Gemini predicted consultation fee: $${fee} for ${specialty} in ${region}`);
+
+            return {
+                success: true,
+                fee: fee,
+                fallback: false,
+                model: modelName,
+                timestamp: new Date().toISOString()
+            };
+
+        } catch (error) {
+            console.error('Error predicting consultation fee:', error);
+            return {
+                success: false,
+                fee: this.getFallbackFee(specialty),
+                fallback: true,
+                error: error.message
+            };
+        }
+    }
+
+    getFallbackFee(specialty) {
+        // Fallback fees based on specialty
+        const specialtyFees = {
+            'CARDIOLOGY': 250,
+            'NEUROLOGY': 280,
+            'ORTHOPEDIC SURGERY': 300,
+            'DERMATOLOGY': 200,
+            'PULMONOLOGY': 240,
+            'GASTROENTEROLOGY': 220,
+            'ONCOLOGY': 350,
+            'UROLOGY': 230,
+            'GYNECOLOGY': 200,
+            'OPHTHALMOLOGY': 180,
+            'OTOLARYNGOLOGY': 210,
+            'PSYCHIATRY': 200,
+            'PEDIATRICS': 150,
+            'FAMILY PRACTICE': 120,
+            'INTERNAL MEDICINE': 180
+        };
+
+        const specialtyUpper = (specialty || '').toUpperCase();
+        for (const [key, fee] of Object.entries(specialtyFees)) {
+            if (specialtyUpper.includes(key) || key.includes(specialtyUpper)) {
+                return fee;
+            }
+        }
+
+        return 180; // Default average
+    }
 }
 
 // Create singleton instance
@@ -630,6 +796,8 @@ export const getAIDiagnosis = (symptoms, patientInfo) => googleAIService.getAIDi
 export const testAIConnection = () => googleAIService.testConnection();
 export const getMedicalEducation = (topic) => googleAIService.getMedicalEducation(topic);
 export const getAdvancedMedicalAnalysis = (casePresentation) => googleAIService.getAdvancedMedicalAnalysis(casePresentation);
+export const matchSymptomsToSpecialty = (symptoms, availableSpecialties, patientInfo) => googleAIService.matchSymptomsToSpecialty(symptoms, availableSpecialties, patientInfo);
+export const predictConsultationFee = (specialty, region, experience) => googleAIService.predictConsultationFee(specialty, region, experience);
 export const listModels = () => googleAIService.listModels();
 export const setAIModel = (modelIndex) => googleAIService.setModel(modelIndex);
 export const getCurrentModel = () => googleAIService.getCurrentModel();

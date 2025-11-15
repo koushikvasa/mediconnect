@@ -1,17 +1,286 @@
 import { cmsApiService } from './cmsApiService';
+import { matchSymptomsToSpecialty as geminiMatchSpecialty, predictConsultationFee } from './googleGenAIService';
+
+/**
+ * Use Gemini AI to match symptoms to the most appropriate medical specialty
+ * @param {string} symptoms - Patient symptoms description
+ * @param {object} patientInfo - Additional patient information (age, gender, etc.)
+ * @returns {Promise<object>} - Specialty recommendation with confidence score
+ */
+export const matchSymptomsToSpecialty = async (symptoms, patientInfo = {}) => {
+    try {
+        console.log('🤖 Using Gemini AI to match symptoms to specialty...', { symptoms, patientInfo });
+
+        // First, get available specialties from the backend
+        let availableSpecialties = [];
+        try {
+            const response = await fetch('/api/doctors/specialties');
+            if (response.ok) {
+                const data = await response.json();
+                availableSpecialties = data.specialties || [];
+                console.log('📋 Available specialties:', availableSpecialties.slice(0, 20));
+            }
+        } catch (error) {
+            console.warn('Could not fetch specialties from backend, using common specialties');
+            availableSpecialties = [
+                'FAMILY PRACTICE', 'INTERNAL MEDICINE', 'PEDIATRICS', 'CARDIOLOGY',
+                'DERMATOLOGY', 'ORTHOPEDIC SURGERY', 'NEUROLOGY', 'PSYCHIATRY',
+                'PULMONOLOGY', 'GASTROENTEROLOGY', 'ENDOCRINOLOGY', 'ONCOLOGY',
+                'UROLOGY', 'GYNECOLOGY', 'OPHTHALMOLOGY', 'OTOLARYNGOLOGY',
+                'EMERGENCY MEDICINE', 'RHEUMATOLOGY', 'NEPHROLOGY', 'ALLERGY/IMMUNOLOGY'
+            ];
+        }
+
+        // Use Gemini AI to get specialty recommendation
+        const aiResponse = await geminiMatchSpecialty(symptoms, availableSpecialties, patientInfo);
+        
+        if (!aiResponse.success) {
+            throw new Error(aiResponse.error || 'AI service unavailable');
+        }
+
+        // Extract specialty from AI response
+        let rawResponse = aiResponse.response.trim();
+        console.log('📝 Raw AI response:', rawResponse);
+        
+        // Clean up the response - remove markdown, quotes, etc.
+        let recommendedSpecialty = rawResponse
+            .replace(/^#+\s*/, '') // Remove markdown headers
+            .replace(/\*\*/g, '') // Remove bold markers
+            .replace(/`/g, '') // Remove code markers
+            .replace(/["']/g, '') // Remove quotes
+            .split('\n')[0] // Take first line only
+            .trim()
+            .toUpperCase();
+
+        console.log('🔍 Cleaned specialty from AI:', recommendedSpecialty);
+
+        // If availableSpecialties is empty, use the AI response directly with mappings
+        if (!availableSpecialties || availableSpecialties.length === 0) {
+            console.warn('⚠️ No specialties from backend, using AI response with mappings');
+            const specialtyMappings = {
+                'CARDIOLOGY': 'CARDIOLOGY',
+                'CARDIOLOGIST': 'CARDIOLOGY',
+                'PEDIATRICS': 'PEDIATRICS',
+                'PEDIATRICIAN': 'PEDIATRICS',
+                'FAMILY PRACTICE': 'FAMILY PRACTICE',
+                'FAMILY DOCTOR': 'FAMILY PRACTICE',
+                'INTERNAL MEDICINE': 'INTERNAL MEDICINE',
+                'INTERNIST': 'INTERNAL MEDICINE',
+                'DERMATOLOGY': 'DERMATOLOGY',
+                'DERMATOLOGIST': 'DERMATOLOGY',
+                'ORTHOPEDIC SURGERY': 'ORTHOPEDIC SURGERY',
+                'ORTHOPEDIST': 'ORTHOPEDIC SURGERY',
+                'NEUROLOGY': 'NEUROLOGY',
+                'NEUROLOGIST': 'NEUROLOGY',
+                'PSYCHIATRY': 'PSYCHIATRY',
+                'PSYCHIATRIST': 'PSYCHIATRY',
+                'PULMONOLOGY': 'PULMONOLOGY',
+                'PULMONOLOGIST': 'PULMONOLOGY',
+                'GASTROENTEROLOGY': 'GASTROENTEROLOGY',
+                'GASTROENTEROLOGIST': 'GASTROENTEROLOGY',
+                'ENDOCRINOLOGY': 'ENDOCRINOLOGY',
+                'ENDOCRINOLOGIST': 'ENDOCRINOLOGY',
+                'ONCOLOGY': 'ONCOLOGY',
+                'ONCOLOGIST': 'ONCOLOGY',
+                'UROLOGY': 'UROLOGY',
+                'UROLOGIST': 'UROLOGY',
+                'GYNECOLOGY': 'GYNECOLOGY',
+                'GYNECOLOGIST': 'GYNECOLOGY',
+                'OBSTETRICS': 'GYNECOLOGY',
+                'OBSTETRICIAN': 'GYNECOLOGY',
+                'OPHTHALMOLOGY': 'OPHTHALMOLOGY',
+                'OPHTHALMOLOGIST': 'OPHTHALMOLOGY',
+                'OTOLARYNGOLOGY': 'OTOLARYNGOLOGY',
+                'ENT': 'OTOLARYNGOLOGY',
+                'EMERGENCY MEDICINE': 'EMERGENCY MEDICINE',
+                'EMERGENCY': 'EMERGENCY MEDICINE',
+                'RHEUMATOLOGY': 'RHEUMATOLOGY',
+                'RHEUMATOLOGIST': 'RHEUMATOLOGY',
+                'NEPHROLOGY': 'NEPHROLOGY',
+                'NEPHROLOGIST': 'NEPHROLOGY'
+            };
+
+            const mappedSpecialty = specialtyMappings[recommendedSpecialty] || recommendedSpecialty;
+            console.log('✅ Using AI response directly:', mappedSpecialty);
+            return {
+                success: true,
+                specialty: mappedSpecialty,
+                rawAIResponse: rawResponse,
+                confidence: 'high',
+                availableSpecialties: 0,
+                model: aiResponse.model || 'gemini',
+                timestamp: new Date().toISOString()
+            };
+        }
+
+        // Try to match to available specialties (fuzzy matching)
+        let matchedSpecialty = null;
+        const specialtyUpper = recommendedSpecialty.toUpperCase();
+        
+        // Exact match first
+        matchedSpecialty = availableSpecialties.find(spec => 
+            spec.toUpperCase() === specialtyUpper
+        );
+
+        // If no exact match, try partial matching
+        if (!matchedSpecialty) {
+            matchedSpecialty = availableSpecialties.find(spec => 
+                spec.toUpperCase().includes(specialtyUpper) || 
+                specialtyUpper.includes(spec.toUpperCase())
+            );
+        }
+
+        // If still no match, try common mappings
+        if (!matchedSpecialty) {
+            const specialtyMappings = {
+                'CARDIOLOGIST': 'CARDIOLOGY',
+                'PEDIATRICIAN': 'PEDIATRICS',
+                'FAMILY DOCTOR': 'FAMILY PRACTICE',
+                'INTERNIST': 'INTERNAL MEDICINE',
+                'DERMATOLOGIST': 'DERMATOLOGY',
+                'ORTHOPEDIST': 'ORTHOPEDIC SURGERY',
+                'NEUROLOGIST': 'NEUROLOGY',
+                'PSYCHIATRIST': 'PSYCHIATRY',
+                'PULMONOLOGIST': 'PULMONOLOGY',
+                'GASTROENTEROLOGIST': 'GASTROENTEROLOGY',
+                'ENDOCRINOLOGIST': 'ENDOCRINOLOGY',
+                'ONCOLOGIST': 'ONCOLOGY',
+                'UROLOGIST': 'UROLOGY',
+                'GYNECOLOGIST': 'GYNECOLOGY',
+                'OBSTETRICIAN': 'GYNECOLOGY',
+                'OPHTHALMOLOGIST': 'OPHTHALMOLOGY',
+                'ENT': 'OTOLARYNGOLOGY',
+                'EMERGENCY': 'EMERGENCY MEDICINE',
+                'RHEUMATOLOGIST': 'RHEUMATOLOGY',
+                'NEPHROLOGIST': 'NEPHROLOGY'
+            };
+
+            const mappedSpecialty = specialtyMappings[specialtyUpper];
+            if (mappedSpecialty) {
+                matchedSpecialty = availableSpecialties.find(spec => 
+                    spec.toUpperCase() === mappedSpecialty
+                );
+            }
+        }
+
+        // If still no match, use the AI response directly (it's likely correct)
+        if (!matchedSpecialty) {
+            console.warn('⚠️ Could not match specialty, using AI response directly:', recommendedSpecialty);
+            matchedSpecialty = recommendedSpecialty;
+        }
+
+        console.log('✅ Gemini AI recommended specialty:', matchedSpecialty);
+
+        return {
+            success: true,
+            specialty: matchedSpecialty,
+            rawAIResponse: aiResponse.response,
+            confidence: matchedSpecialty ? 'high' : 'medium',
+            availableSpecialties: availableSpecialties.length,
+            model: aiResponse.model || 'gemini',
+            timestamp: new Date().toISOString()
+        };
+
+    } catch (error) {
+        console.error('Error matching symptoms to specialty:', error);
+        
+        // Fallback: Use simple keyword matching
+        const symptomsLower = symptoms.toLowerCase();
+        let fallbackSpecialty = 'FAMILY PRACTICE'; // Default
+
+        if (symptomsLower.includes('heart') || symptomsLower.includes('chest') || symptomsLower.includes('cardiac')) {
+            fallbackSpecialty = 'CARDIOLOGY';
+        } else if (symptomsLower.includes('child') || symptomsLower.includes('pediatric') || symptomsLower.includes('baby')) {
+            fallbackSpecialty = 'PEDIATRICS';
+        } else if (symptomsLower.includes('skin') || symptomsLower.includes('rash') || symptomsLower.includes('dermat')) {
+            fallbackSpecialty = 'DERMATOLOGY';
+        } else if (symptomsLower.includes('bone') || symptomsLower.includes('joint') || symptomsLower.includes('ortho')) {
+            fallbackSpecialty = 'ORTHOPEDIC SURGERY';
+        } else if (symptomsLower.includes('headache') || symptomsLower.includes('neurolog')) {
+            fallbackSpecialty = 'NEUROLOGY';
+        } else if (symptomsLower.includes('mental') || symptomsLower.includes('psych')) {
+            fallbackSpecialty = 'PSYCHIATRY';
+        } else if (symptomsLower.includes('lung') || symptomsLower.includes('breath') || symptomsLower.includes('pulmon')) {
+            fallbackSpecialty = 'PULMONOLOGY';
+        } else if (symptomsLower.includes('stomach') || symptomsLower.includes('digest') || symptomsLower.includes('gastro')) {
+            fallbackSpecialty = 'GASTROENTEROLOGY';
+        }
+
+        return {
+            success: false,
+            specialty: fallbackSpecialty,
+            error: error.message,
+            fallback: true,
+            confidence: 'low',
+            timestamp: new Date().toISOString()
+        };
+    }
+};
 
 export const findMatchingDoctors = async (criteria, symptoms) => {
     try {
         console.log('🎯 Finding matching doctors with criteria:', criteria);
 
-        // Use the CMS API service to get real doctors
-        const doctors = await cmsApiService.findRealDoctors(criteria, symptoms);
+        // Step 1: Use Gemini AI to match symptoms to specialty
+        let specialty = criteria.specialty;
+        let specialtyMatchResult = null;
+
+        if (!specialty && symptoms) {
+            console.log('🤖 Using Gemini AI to determine specialty from symptoms...');
+            specialtyMatchResult = await matchSymptomsToSpecialty(symptoms, {
+                age: criteria.age,
+                gender: criteria.gender,
+                medicalHistory: criteria.medicalHistory
+            });
+
+            if (specialtyMatchResult.success && specialtyMatchResult.specialty) {
+                specialty = specialtyMatchResult.specialty;
+                console.log('✅ Gemini AI recommended specialty:', specialty);
+            } else {
+                console.log('⚠️ Using fallback specialty:', specialtyMatchResult.specialty);
+            }
+        }
+
+        // Step 2: Use the CMS API service to get real doctors with the matched specialty
+        const criteriaWithSpecialty = {
+            ...criteria,
+            specialty: specialty
+        };
+
+        const doctors = await cmsApiService.findRealDoctors(criteriaWithSpecialty, symptoms);
+
+        // Predict consultation fees using Gemini AI for each doctor
+        const doctorsWithFees = await Promise.all(doctors.map(async (doctor) => {
+            if (doctor.consultationFee && doctor.consultationFee > 0) {
+                // Fee already set, use it
+                return doctor;
+            }
+
+            // Predict fee based on specialty and location
+            const region = doctor.location || criteria.location || 'United States';
+            const feeResult = await predictConsultationFee(
+                doctor.specialty || specialty,
+                region,
+                doctor.experience
+            );
+
+            return {
+                ...doctor,
+                consultationFee: feeResult.fee,
+                feeSource: feeResult.fallback ? 'fallback' : 'gemini_ai'
+            };
+        }));
 
         return {
             success: true,
-            matches: doctors,
-            totalMatches: doctors.length,
-            dataSource: doctors[0]?.isReal ? 'cms_database' : 'enhanced_fallback'
+            matches: doctorsWithFees,
+            totalMatches: doctorsWithFees.length,
+            dataSource: doctors[0]?.isReal ? 'cms_database' : 'enhanced_fallback',
+            specialtyMatch: specialtyMatchResult ? {
+                recommendedSpecialty: specialtyMatchResult.specialty,
+                confidence: specialtyMatchResult.confidence,
+                usedAI: !specialtyMatchResult.fallback
+            } : null
         };
     } catch (error) {
         console.error('Error in precision match:', error);
@@ -164,6 +433,7 @@ export const testPrecisionMatchService = async () => {
 
 export default {
     findMatchingDoctors,
+    matchSymptomsToSpecialty,
     scheduleConsultation,
     getSpecialtiesList,
     getSpecialtiesFromCMS,

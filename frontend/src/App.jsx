@@ -23,10 +23,13 @@ import { getAIDiagnosis, getMedicalEducation, testAIConnection } from './service
 // Import Precision Consult Match Service with Free Maps
 import {
     findMatchingDoctors,
+    matchSymptomsToSpecialty,
     scheduleConsultation,
     getSpecialtiesList, // Now this exists
     testPrecisionMatchService
 } from './services/precisionConsultMatchService';
+
+import ClinicalNexusAcademy from './components/ClinicalNexusAcademy.jsx';
 
 // Import Free Maps Service
 import freeMapsService from './services/freeMapsService';
@@ -37,6 +40,7 @@ import MapComponent from './components/MapComponent';
 // Import CMS API Service
 import { cmsApiService } from './services/cmsApiService';
 import { CMSApiDebugService } from './services/cmsApiDebugService';
+
 // Environment test utility
 const testEnvironment = () => {
     console.group('🌍 ENVIRONMENT VARIABLES TEST');
@@ -65,7 +69,6 @@ const testEnvironment = () => {
     };
 };
 
-// SINGLETON: Initialize Supabase client once
 // SINGLETON: Initialize Supabase client once
 let supabaseInstance = null;
 
@@ -386,6 +389,22 @@ const CMSDebugPanel = () => {
                 Test CMS API
             </button>
 
+            {/* Add this debug button near your other debug buttons */}
+            <button
+                onClick={() => {
+                    console.log('Current activeFeature:', activeFeature);
+                    setActiveFeature('clinical-academy');
+                }}
+                style={{
+                    fontSize: '10px',
+                    marginTop: '5px',
+                    display: 'block',
+                    background: '#10b981'
+                }}
+            >
+                Test Clinical Academy
+            </button>
+
             <button onClick={handleTestCSVData} style={{ fontSize: '10px', marginTop: '5px', display: 'block', background: '#f59e0b' }}>
                 Test CMS CSV Data
             </button>
@@ -454,6 +473,7 @@ function App() {
     const [patientInfo, setPatientInfo] = useState({
         age: '',
         gender: '',
+        symptoms: '', // NEW FIELD
         medicalHistory: '',
         duration: '',
         severity: ''
@@ -463,6 +483,9 @@ function App() {
     const [showPrecisionMatch, setShowPrecisionMatch] = useState(false);
     const [doctorMatches, setDoctorMatches] = useState([]);
     const [matchLoading, setMatchLoading] = useState(false);
+    const [specialtyMatch, setSpecialtyMatch] = useState(null);
+    const [recommendedSpecialty, setRecommendedSpecialty] = useState(null);
+    const [specialtyLoading, setSpecialtyLoading] = useState(false);
     const [matchCriteria, setMatchCriteria] = useState({
         symptoms: '',
         age: '',
@@ -486,6 +509,9 @@ function App() {
 
     // CMS Debug state
     const [showCMSDebug, setShowCMSDebug] = useState(false);
+
+    // NEW: Active feature state for Clinical Nexus Academy
+    const [activeFeature, setActiveFeature] = useState(null);
 
     const [isUploading, setIsUploading] = useState(false);
     const [showAuthModal, setShowAuthModal] = useState(false);
@@ -693,6 +719,7 @@ function App() {
         setPatientInfo({
             age: '',
             gender: '',
+            symptoms: '', // ADD THIS
             medicalHistory: '',
             duration: '',
             severity: ''
@@ -705,46 +732,157 @@ function App() {
         setPatientInfo({
             age: '45',
             gender: 'male',
-            medicalHistory: 'Hypertension, smoking',
+            symptoms: 'acute chest pain radiating to left arm, diaphoresis, and shortness of breath', // NEW
+            medicalHistory: 'hypertension and smoking',
             duration: '2 hours',
             severity: 'acute'
         });
     };
 
+    // Get Specialty Recommendation from Gemini AI
+    const getSpecialtyRecommendation = async () => {
+        if (!matchCriteria.symptoms.trim()) {
+            setAuthError('Please describe your symptoms');
+            return null;
+        }
+
+        setSpecialtyLoading(true);
+        try {
+            console.log('🤖 Getting specialty recommendation from Gemini AI...');
+            
+            // Use the matchSymptomsToSpecialty function from precisionConsultMatchService
+            const specialtyResult = await matchSymptomsToSpecialty(
+                matchCriteria.symptoms,
+                {
+                    age: matchCriteria.age,
+                    gender: matchCriteria.gender,
+                    medicalHistory: matchCriteria.condition
+                }
+            );
+
+            if (specialtyResult.success && specialtyResult.specialty) {
+                const recommendation = {
+                    success: true,
+                    recommendedSpecialty: specialtyResult.specialty,
+                    confidence: specialtyResult.confidence || 'high',
+                    usedAI: !specialtyResult.fallback,
+                    rationale: specialtyResult.fallback 
+                        ? 'Based on keyword matching' 
+                        : 'Analyzed by Gemini AI based on your symptoms',
+                    model: specialtyResult.model || 'gemini',
+                    rawAIResponse: specialtyResult.rawAIResponse
+                };
+                
+                setRecommendedSpecialty(recommendation);
+                console.log('✅ Gemini AI Recommended Specialty:', recommendation.recommendedSpecialty);
+                console.log('📊 Confidence:', recommendation.confidence);
+                console.log('🤖 Used AI:', recommendation.usedAI);
+                
+                return recommendation;
+            } else {
+                throw new Error(specialtyResult.error || 'Failed to get specialty recommendation');
+            }
+        } catch (error) {
+            console.error('Error getting specialty recommendation from Gemini:', error);
+            setAuthError('Could not get AI specialty recommendation. Using fallback matching.');
+            
+            // Return a fallback recommendation
+            const fallback = {
+                success: false,
+                recommendedSpecialty: 'FAMILY PRACTICE',
+                confidence: 'low',
+                usedAI: false,
+                rationale: 'Using default specialty due to AI service unavailability',
+                error: error.message
+            };
+            setRecommendedSpecialty(fallback);
+            return fallback;
+        } finally {
+            setSpecialtyLoading(false);
+        }
+    };
+
     // Enhanced Precision Consult Match with Free Maps
-// Enhanced Precision Consult Match with Free Maps
     const handlePrecisionMatch = async () => {
         if (!matchCriteria.symptoms.trim()) {
             setAuthError('Please describe your symptoms');
             return;
         }
 
+        // Step 1: Get specialty recommendation from Gemini AI and show it to patient
+        console.log('🤖 Step 1: Getting specialty recommendation from Gemini AI...');
+        const specialtyRecommendation = await getSpecialtyRecommendation();
+        
+        if (!specialtyRecommendation) {
+            setAuthError('Could not get specialty recommendation. Please try again.');
+            return;
+        }
+
+        // Show the specialty recommendation to the patient (it's already set in state)
+        // Wait a moment so user can see the specialty recommendation
+        await new Promise(resolve => setTimeout(resolve, 500));
+
+        // Step 2: Use the recommended specialty to find doctors from CSV
+        console.log('🔍 Step 2: Finding doctors with specialty:', specialtyRecommendation.recommendedSpecialty);
+        
         // IMPROVED: Better location processing
         let processedLocation = matchCriteria.location || '';
 
         // If location is in "City, State" format, ensure it's properly formatted
         if (processedLocation.includes(',')) {
             const parts = processedLocation.split(',').map(part => part.trim());
+            
+            // Validate state format (should be 2 letters)
+            if (parts.length > 1 && parts[1].length !== 2) {
+                setAuthError('State must be a 2-letter abbreviation (e.g., VA, CA, NY). Please use format: City, ST');
+                setMatchLoading(false);
+                return;
+            }
+            
             processedLocation = parts.join(', ');
         }
 
         const criteriaWithLocation = {
             ...matchCriteria,
-            location: processedLocation
+            location: processedLocation,
+            specialty: specialtyRecommendation.recommendedSpecialty // Use Gemini's recommended specialty
         };
 
         setMatchLoading(true);
         try {
-            console.log('🔍 Starting precision match...', criteriaWithLocation);
+            console.log('🔍 Searching for doctors with specialty:', criteriaWithLocation.specialty);
             const result = await findMatchingDoctors(criteriaWithLocation, matchCriteria.symptoms);
 
-            // Rest of your code...
+            if (result.success && result.matches) {
+                // Limit to top 10 doctors
+                const top10Doctors = result.matches.slice(0, 10);
+                setDoctorMatches(top10Doctors);
+                
+                // Also store specialty match information for display
+                setSpecialtyMatch({
+                    recommendedSpecialty: specialtyRecommendation.recommendedSpecialty,
+                    confidence: specialtyRecommendation.confidence,
+                    usedAI: specialtyRecommendation.usedAI
+                });
+                
+                console.log(`✅ Found ${top10Doctors.length} doctors with specialty: ${specialtyRecommendation.recommendedSpecialty}`);
+                console.log('📍 Doctor coordinates:', top10Doctors.map(d => ({
+                    name: d.name,
+                    coordinates: d.coordinates
+                })));
+            } else {
+                setAuthError(result.error || 'No doctors found for the recommended specialty. Please try different search criteria.');
+                setDoctorMatches([]);
+            }
         } catch (error) {
-            // Error handling
+            console.error('Error finding doctors:', error);
+            setAuthError('An error occurred while searching for doctors. Please try again.');
+            setDoctorMatches([]);
         } finally {
             setMatchLoading(false);
         }
     };
+
     // Test AI Connection
     const handleTestAIConnection = async () => {
         console.log('🧪 Testing AI Connection...');
@@ -1075,7 +1213,13 @@ function App() {
                     .on('postgres_changes',
                         { event: 'INSERT', schema: 'public', table: 'messages' },
                         (payload) => {
-                            setMessages(prev => [...prev, payload.new]);
+                            setMessages(prev => {
+                                // Prevent duplicate messages (if already present)
+                                if (!prev || prev.findIndex(m => m.id === payload.new.id) === -1) {
+                                    return [...(prev || []), payload.new];
+                                }
+                                return prev;
+                            });
                         }
                     )
                     .subscribe();
@@ -1291,7 +1435,8 @@ function App() {
         }
 
         try {
-            const { error } = await supabase
+            // Request the inserted row back by chaining .select()
+            const { data, error } = await supabase
                 .from('messages')
                 .insert([
                     {
@@ -1301,11 +1446,36 @@ function App() {
                         user_id: currentUser.id,
                         created_at: new Date().toISOString()
                     }
-                ]);
+                ])
+                .select(`*, user:users(username, avatar_url)`);
 
             if (error) {
                 console.error('Error sending message:', error);
+            } else if (data && data.length > 0) {
+                // Append the newly inserted message to local state so the UI updates immediately
+                setMessages(prev => {
+                    if (!prev || prev.findIndex(m => m.id === data[0].id) === -1) {
+                        return [...(prev || []), data[0]];
+                    }
+                    return prev;
+                });
+                setNewMessage('');
+                setSelectedImage(null);
             } else {
+                // If Supabase returned no row (e.g., mock client), create a local fallback message so UI updates
+                const localMsg = {
+                    id: `local-${uuidv4()}`,
+                    text: newMessage,
+                    image_url: imageUrl,
+                    location: location,
+                    user_id: currentUser.id,
+                    created_at: new Date().toISOString(),
+                    user: {
+                        username: currentUser.username || currentUser.user_metadata?.username || 'User',
+                        avatar_url: currentUser.avatar_url || null
+                    }
+                };
+                setMessages(prev => [...(prev || []), localMsg]);
                 setNewMessage('');
                 setSelectedImage(null);
             }
@@ -2198,7 +2368,14 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                             </div>
                         </button>
 
-                        <button className="feature-btn learning-btn">
+                        {/* UPDATED: Clinical Nexus Academy Button with activeFeature state */}
+                        <button
+                            className="feature-btn learning-btn"
+                            onClick={() => {
+                                console.log('Opening Clinical Nexus Academy'); // Debug log
+                                setActiveFeature('clinical-academy');
+                            }}
+                        >
                             <div className="btn-content">
                                 <span className="audience-tag">Students/Residents</span>
                                 <h3 className="btn-title">Clinical Nexus Academy</h3>
@@ -2212,6 +2389,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                 </span>
                             </div>
                         </button>
+
 
                         {/* Updated Diagnostic Think Tank Button with AI */}
                         <button
@@ -2733,6 +2911,8 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                 onClick={() => {
                                     setShowPrecisionMatch(false);
                                     setDoctorMatches([]);
+                                    setSpecialtyMatch(null);
+                                    setRecommendedSpecialty(null);
                                     setMatchCriteria({
                                         symptoms: '',
                                         age: '',
@@ -2750,7 +2930,92 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                         </div>
 
                         <div className="precision-match-body">
-                            {doctorMatches.length === 0 ? (
+                            {specialtyLoading && (
+                                <div className="specialty-loading-container" style={{
+                                    padding: '24px',
+                                    textAlign: 'center',
+                                    backgroundColor: '#f5f5f5',
+                                    borderRadius: '12px',
+                                    marginBottom: '16px'
+                                }}>
+                                    <FaSpinner className="spinner" style={{ marginRight: '8px' }} />
+                                    <span>Getting AI specialty recommendation...</span>
+                                </div>
+                            )}
+
+                            {/* Show specialty recommendation - always show when available, even if doctors are found */}
+                            {recommendedSpecialty && recommendedSpecialty.recommendedSpecialty && (
+                                <div className="specialty-recommendation-banner" style={{
+                                    padding: '16px',
+                                    backgroundColor: '#e8f5e9',
+                                    border: '2px solid #4caf50',
+                                    borderRadius: '12px',
+                                    marginBottom: '16px',
+                                    boxShadow: '0 2px 8px rgba(76, 175, 80, 0.15)'
+                                }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: '8px' }}>
+                                        <FaRobot style={{ color: '#4caf50', marginRight: '8px', fontSize: '18px' }} />
+                                        <h4 style={{ margin: 0, color: '#2e7d32', fontSize: '16px', fontWeight: 'bold' }}>
+                                            🎯 AI Recommended Specialty
+                                        </h4>
+                                    </div>
+                                    <div style={{ marginLeft: '26px' }}>
+                                        <p style={{ margin: '8px 0', fontSize: '18px', fontWeight: 'bold', color: '#1b5e20' }}>
+                                            {recommendedSpecialty.recommendedSpecialty}
+                                        </p>
+                                        <p style={{ margin: '4px 0', fontSize: '13px', color: '#558b2f' }}>
+                                            Confidence: {Math.round(recommendedSpecialty.confidence * 100)}%
+                                        </p>
+                                        <p style={{ margin: '8px 0', fontSize: '13px', color: '#33691e', fontStyle: 'italic' }}>
+                                            💡 {recommendedSpecialty.rationale}
+                                        </p>
+                                        {recommendedSpecialty.alternativeSpecialties && recommendedSpecialty.alternativeSpecialties.length > 0 && (
+                                            <div style={{ marginTop: '12px' }}>
+                                                <p style={{ margin: '0 0 8px 0', fontSize: '12px', fontWeight: 'bold', color: '#558b2f' }}>
+                                                    Alternative specialties to consider:
+                                                </p>
+                                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                                    {recommendedSpecialty.alternativeSpecialties.map((specialty, idx) => (
+                                                        <button
+                                                            key={idx}
+                                                            onClick={() => setMatchCriteria(prev => ({
+                                                                ...prev,
+                                                                symptoms: `${prev.symptoms} [Searching in ${specialty}]`
+                                                            }))}
+                                                            style={{
+                                                                padding: '6px 12px',
+                                                                backgroundColor: '#c8e6c9',
+                                                                border: '1px solid #81c784',
+                                                                borderRadius: '16px',
+                                                                cursor: 'pointer',
+                                                                fontSize: '12px',
+                                                                color: '#2e7d32',
+                                                                fontWeight: '500',
+                                                                transition: 'all 0.2s'
+                                                            }}
+                                                            onMouseEnter={(e) => {
+                                                                e.target.style.backgroundColor = '#81c784';
+                                                                e.target.style.color = '#fff';
+                                                            }}
+                                                            onMouseLeave={(e) => {
+                                                                e.target.style.backgroundColor = '#c8e6c9';
+                                                                e.target.style.color = '#2e7d32';
+                                                            }}
+                                                        >
+                                                            {specialty}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
+                                        <p style={{ margin: '8px 0 0 0', fontSize: '11px', color: '#558b2f', opacity: 0.8 }}>
+                                            {recommendedSpecialty.usedAI ? '🤖 Powered by Gemini AI' : '🔍 Keyword-based recommendation'}
+                                        </p>
+                                    </div>
+                                </div>
+                            )}
+
+                            {doctorMatches.length === 0 && !recommendedSpecialty ? (
                                 <div className="match-form">
                                     <div className="disclaimer">
                                         <FaInfoCircle />
@@ -2817,13 +3082,35 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                             <label>Location</label>
                                             <input
                                                 type="text"
-                                                placeholder="City, State"
+                                                placeholder="City, ST (e.g., Fairfax, VA)"
                                                 value={matchCriteria.location}
-                                                onChange={(e) => setMatchCriteria(prev => ({
-                                                    ...prev,
-                                                    location: e.target.value
-                                                }))}
+                                                onChange={(e) => {
+                                                    const value = e.target.value;
+                                                    setMatchCriteria(prev => ({
+                                                        ...prev,
+                                                        location: value
+                                                    }));
+                                                    
+                                                    // Validate state format if comma is present
+                                                    if (value.includes(',')) {
+                                                        const parts = value.split(',').map(p => p.trim());
+                                                        if (parts.length > 1 && parts[1].length > 0 && parts[1].length !== 2) {
+                                                            setAuthError('State must be a 2-letter abbreviation (e.g., VA, CA, NY)');
+                                                        } else {
+                                                            setAuthError('');
+                                                        }
+                                                    }
+                                                }}
                                             />
+                                            <small style={{ 
+                                                display: 'block', 
+                                                marginTop: '4px', 
+                                                fontSize: '11px', 
+                                                color: '#666',
+                                                fontStyle: 'italic'
+                                            }}>
+                                                💡 Use 2-letter state abbreviation (e.g., VA, CA, NY, TX)
+                                            </small>
                                         </div>
 
                                         <div className="form-group">
@@ -2874,20 +3161,95 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                 </div>
                             ) : (
                                 <div className="match-results">
+                                    {/* Show specialty recommendation at the top of results */}
+                                    {recommendedSpecialty && recommendedSpecialty.recommendedSpecialty && (
+                                        <div className="specialty-recommendation-banner" style={{
+                                            padding: '20px',
+                                            backgroundColor: recommendedSpecialty.usedAI ? '#e8f5e9' : '#fff3e0',
+                                            border: `2px solid ${recommendedSpecialty.usedAI ? '#4caf50' : '#ff9800'}`,
+                                            borderRadius: '12px',
+                                            marginBottom: '24px',
+                                            boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
+                                        }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', marginBottom: '12px' }}>
+                                                <FaRobot style={{ fontSize: '28px', color: recommendedSpecialty.usedAI ? '#4caf50' : '#ff9800', marginRight: '12px' }} />
+                                                <h3 style={{ margin: 0, color: recommendedSpecialty.usedAI ? '#2e7d32' : '#e65100', fontSize: '20px', fontWeight: 'bold' }}>
+                                                    {recommendedSpecialty.usedAI ? '🤖 Gemini AI Recommended Specialty' : '🔍 Recommended Specialty'}
+                                                </h3>
+                                            </div>
+                                            <div style={{ 
+                                                padding: '16px', 
+                                                backgroundColor: '#fff', 
+                                                borderRadius: '8px',
+                                                marginBottom: '12px',
+                                                border: `1px solid ${recommendedSpecialty.usedAI ? '#c8e6c9' : '#ffe0b2'}`
+                                            }}>
+                                                <p style={{ margin: '0 0 8px 0', fontSize: '24px', fontWeight: 'bold', color: recommendedSpecialty.usedAI ? '#1b5e20' : '#e65100' }}>
+                                                    {recommendedSpecialty.recommendedSpecialty}
+                                                </p>
+                                                <p style={{ margin: '4px 0', fontSize: '14px', color: '#666' }}>
+                                                    <strong>Confidence:</strong> {recommendedSpecialty.confidence || 'high'}
+                                                </p>
+                                                <p style={{ margin: '8px 0 0 0', fontSize: '14px', color: '#555', fontStyle: 'italic' }}>
+                                                    💡 {recommendedSpecialty.rationale || 'Based on your symptoms and medical information'}
+                                                </p>
+                                            </div>
+                                            {recommendedSpecialty.usedAI && (
+                                                <p style={{ margin: '12px 0 0 0', fontSize: '12px', color: '#558b2f', opacity: 0.8, textAlign: 'center' }}>
+                                                    ✨ Powered by Google Gemini AI
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
+                                    
                                     <div className="results-header">
                                         <h3>Top Doctor Matches</h3>
                                         <p className="results-subtitle">
-                                            Found {doctorMatches.length} specialists based on your symptoms
+                                            Found {doctorMatches.length} {recommendedSpecialty?.recommendedSpecialty ? `${recommendedSpecialty.recommendedSpecialty} ` : ''}specialists based on your symptoms
                                         </p>
-                                        <button
-                                            className="btn btn-sage show-map-btn"
-                                            onClick={() => handleShowMap()}
-                                            disabled={mapLoading}
-                                        >
-                                            <FaMapMarkerAlt className="mr-2" />
-                                            {mapLoading ? 'Loading Map...' : 'View on Map'}
-                                        </button>
                                     </div>
+
+                                    {/* Map shown inline in results container */}
+                                    {doctorMatches.length > 0 && (
+                                        <div style={{ 
+                                            marginBottom: '24px',
+                                            padding: '16px',
+                                            backgroundColor: '#f9fafb',
+                                            borderRadius: '12px',
+                                            border: '1px solid #e5e7eb'
+                                        }}>
+                                            <h4 style={{ margin: '0 0 12px 0', fontSize: '16px', fontWeight: 'bold', color: '#1f2937' }}>
+                                                <FaMapMarkerAlt style={{ marginRight: '8px', color: '#4caf50' }} />
+                                                Doctor Locations on Map
+                                            </h4>
+                                            <MapComponent
+                                                key={`map-${doctorMatches.length}-${doctorMatches[0]?.id || 'default'}`}
+                                                providers={doctorMatches}
+                                                center={doctorMatches[0]?.coordinates ? [doctorMatches[0].coordinates.lat, doctorMatches[0].coordinates.lng] : [40.7128, -74.0060]}
+                                                height="400px"
+                                                userLocation={null}
+                                            />
+                                            <div style={{ 
+                                                marginTop: '12px', 
+                                                display: 'flex', 
+                                                gap: '12px', 
+                                                fontSize: '12px',
+                                                color: '#6b7280'
+                                            }}>
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                    <div style={{ 
+                                                        width: '16px', 
+                                                        height: '16px', 
+                                                        backgroundColor: '#ef4444', 
+                                                        borderRadius: '50%',
+                                                        border: '2px solid white',
+                                                        boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
+                                                    }}></div>
+                                                    <span>Healthcare Providers</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    )}
 
                                     <div className="doctors-grid">
                                         {doctorMatches.map((doctor, index) => {
@@ -2986,7 +3348,11 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                     <div className="results-actions">
                                         <button
                                             className="btn btn-secondary"
-                                            onClick={() => setDoctorMatches([])}
+                                            onClick={() => {
+                                                setDoctorMatches([]);
+                                                setSpecialtyMatch(null);
+                                                setRecommendedSpecialty(null);
+                                            }}
                                         >
                                             New Search
                                         </button>
@@ -3063,6 +3429,30 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                             >
                                 Back to Results
                             </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* NEW: Clinical Nexus Academy Modal */}
+            {activeFeature === 'clinical-academy' && (
+                <div className="clinical-academy-modal">
+                    <div className="clinical-academy-content">
+                        <div className="clinical-academy-header">
+                            <h2>
+                                <FaBookOpen className="mr-2" />
+                                Clinical Nexus Academy
+                            </h2>
+                            <button
+                                className="close-clinical-academy"
+                                onClick={() => setActiveFeature(null)}
+                            >
+                                <FaTimes />
+                            </button>
+                        </div>
+
+                        <div className="clinical-academy-body">
+                            <ClinicalNexusAcademy onClose={() => setActiveFeature(null)} />
                         </div>
                     </div>
                 </div>
@@ -3245,6 +3635,18 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                             <option value="other">Other</option>
                                         </select>
                                     </div>
+
+                                    {/* ADD THIS NEW SYMPTOMS FIELD */}
+                                    <div className="info-group full-width">
+                                        <label>Symptoms *</label>
+                                        <input
+                                            type="text"
+                                            placeholder="e.g., acute chest pain radiating to left arm, diaphoresis, and shortness of breath"
+                                            value={patientInfo.symptoms}
+                                            onChange={(e) => setPatientInfo(prev => ({...prev, symptoms: e.target.value}))}
+                                        />
+                                    </div>
+
                                     <div className="info-group">
                                         <label>Duration</label>
                                         <input
@@ -3271,15 +3673,37 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                         <label>Medical History</label>
                                         <input
                                             type="text"
-                                            placeholder="e.g., Hypertension, Diabetes, Smoking"
+                                            placeholder="e.g., Hypertension, Diabetes, Smoking (leave empty if none)"
                                             value={patientInfo.medicalHistory}
                                             onChange={(e) => setPatientInfo(prev => ({...prev, medicalHistory: e.target.value}))}
                                         />
+                                        <small style={{color: '#666', fontSize: '12px'}}>Leave empty if no relevant medical history</small>
                                     </div>
                                 </div>
                                 <button className="btn btn-sm btn-sage" onClick={loadSampleCase}>
                                     Load Sample Case
                                 </button>
+
+                                <button className="btn btn-sm btn-sage" onClick={() => {
+                                    if (!patientInfo.symptoms) {
+                                        alert('Please enter symptoms first');
+                                        return;
+                                    }
+
+                                    // Handle medical history professionally
+                                    let historyPhrase = '';
+                                    if (patientInfo.medicalHistory.trim()) {
+                                        historyPhrase = ` Past medical history: ${patientInfo.medicalHistory}.`;
+                                    } else {
+                                        historyPhrase = ' No significant past medical history.';
+                                    }
+
+                                    const patientInfoText = `${patientInfo.age}-year-old ${patientInfo.gender} presents with ${patientInfo.symptoms} for ${patientInfo.duration}.${historyPhrase}`;
+                                    setAiInput(prev => prev ? `${prev} ${patientInfoText}` : patientInfoText);
+                                }} style={{ marginLeft: '5px' }}>
+                                    Add Patient Info to Chat
+                                </button>
+
                             </div>
 
                             {/* Main Messages Area */}

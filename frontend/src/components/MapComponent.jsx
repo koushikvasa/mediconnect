@@ -32,18 +32,40 @@ const MapComponent = ({ providers, center, zoom = 12, height = '400px', userLoca
 
                     // Add providers as markers
                     if (providers && providers.length > 0) {
-                        markersRef.current = freeMapsService.addHealthcareMarkers(
-                            mapInstance.current,
-                            providers
+                        // Filter providers that have valid coordinates
+                        const providersWithCoords = providers.filter(p => 
+                            p.coordinates && 
+                            p.coordinates.lat && 
+                            p.coordinates.lng &&
+                            !isNaN(p.coordinates.lat) &&
+                            !isNaN(p.coordinates.lng)
                         );
+                        
+                        console.log(`🗺️ Adding ${providersWithCoords.length} providers with coordinates to map`);
+                        
+                        if (providersWithCoords.length > 0) {
+                            markersRef.current = freeMapsService.addHealthcareMarkers(
+                                mapInstance.current,
+                                providersWithCoords
+                            );
 
-                        // Fit map to show all markers
-                        if (markersRef.current.length > 0) {
-                            const group = new L.featureGroup(markersRef.current);
-                            if (userMarkerRef.current) {
-                                group.addLayer(userMarkerRef.current);
+                            // Fit map to show all markers
+                            if (markersRef.current.length > 0) {
+                                const group = new L.featureGroup(markersRef.current);
+                                if (userMarkerRef.current) {
+                                    group.addLayer(userMarkerRef.current);
+                                }
+                                mapInstance.current.fitBounds(group.getBounds().pad(0.1));
+                            } else {
+                                // If no markers, center on first provider
+                                const firstProvider = providersWithCoords[0];
+                                mapInstance.current.setView(
+                                    [firstProvider.coordinates.lat, firstProvider.coordinates.lng],
+                                    zoom
+                                );
                             }
-                            mapInstance.current.fitBounds(group.getBounds().pad(0.1));
+                        } else {
+                            console.warn('⚠️ No providers with valid coordinates found');
                         }
                     }
 
@@ -79,19 +101,41 @@ const MapComponent = ({ providers, center, zoom = 12, height = '400px', userLoca
             });
             markersRef.current = [];
 
-            // Add new markers
-            markersRef.current = freeMapsService.addHealthcareMarkers(
-                mapInstance.current,
-                providers
+            // Filter providers that have valid coordinates
+            const providersWithCoords = providers.filter(p => 
+                p.coordinates && 
+                p.coordinates.lat && 
+                p.coordinates.lng &&
+                !isNaN(p.coordinates.lat) &&
+                !isNaN(p.coordinates.lng)
             );
+            
+            console.log(`🗺️ Updating map with ${providersWithCoords.length} providers with coordinates`);
 
-            // Fit map to show all markers
-            if (markersRef.current.length > 0) {
-                const group = new L.featureGroup(markersRef.current);
-                if (userMarkerRef.current) {
-                    group.addLayer(userMarkerRef.current);
+            if (providersWithCoords.length > 0) {
+                // Add new markers
+                markersRef.current = freeMapsService.addHealthcareMarkers(
+                    mapInstance.current,
+                    providersWithCoords
+                );
+
+                // Fit map to show all markers
+                if (markersRef.current.length > 0) {
+                    const group = new L.featureGroup(markersRef.current);
+                    if (userMarkerRef.current) {
+                        group.addLayer(userMarkerRef.current);
+                    }
+                    mapInstance.current.fitBounds(group.getBounds().pad(0.1));
+                } else if (providersWithCoords.length > 0) {
+                    // If no markers were created but we have providers, center on first one
+                    const firstProvider = providersWithCoords[0];
+                    mapInstance.current.setView(
+                        [firstProvider.coordinates.lat, firstProvider.coordinates.lng],
+                        mapInstance.current.getZoom()
+                    );
                 }
-                mapInstance.current.fitBounds(group.getBounds().pad(0.1));
+            } else {
+                console.warn('⚠️ No providers with valid coordinates to display on map');
             }
         }
     }, [providers]);

@@ -45,10 +45,10 @@ export const searchDoctors = async (req, res) => {
                 subSpecialty: subSpecialty,
                 hospital: doctor.facility_name || `${doctor.city} Medical Center`,
                 location: `${doctor.city}, ${doctor.state}`,
-                coordinates: getCoordinates(doctor.city, doctor.state),
+                coordinates: getCoordinates(doctor.city, doctor.state, index),
                 rating: 4.0 + (Math.random() * 0.8),
                 experience: calculateExperience(doctor.graduation_year),
-                consultationFee: 80 + Math.floor(Math.random() * 200),
+                consultationFee: 0, // Will be predicted by Gemini AI in frontend
                 availability: getRandomAvailability(),
                 conditions: conditions,
                 languages: ["English"],
@@ -145,17 +145,112 @@ function calculateMatchPercentage(specialty, symptoms, criteria, age) {
     return Math.min(98, Math.max(80, score));
 }
 
-function getCoordinates(city, state) {
+function getCoordinates(city, state, index = 0) {
+    // Expanded coordinate database for common US cities
     const coordinates = {
+        // Virginia
         'FAIRFAX, VA': { lat: 38.8462, lng: -77.3064 },
         'ARLINGTON, VA': { lat: 38.8816, lng: -77.0910 },
         'ALEXANDRIA, VA': { lat: 38.8048, lng: -77.0469 },
         'RICHMOND, VA': { lat: 37.5407, lng: -77.4360 },
-        'VIENNA, VA': { lat: 38.9012, lng: -77.2653 }
+        'VIENNA, VA': { lat: 38.9012, lng: -77.2653 },
+        'FALLS CHURCH, VA': { lat: 38.8823, lng: -77.1711 },
+        'RESTON, VA': { lat: 38.9586, lng: -77.3570 },
+        'HERNDON, VA': { lat: 38.9696, lng: -77.3861 },
+        'MCLEAN, VA': { lat: 38.9343, lng: -77.1775 },
+        'ANNANDALE, VA': { lat: 38.8304, lng: -77.1964 },
+        'CHANTILLY, VA': { lat: 38.8943, lng: -77.4311 },
+        'SPRINGFIELD, VA': { lat: 38.7893, lng: -77.1872 },
+        'WOODBRIDGE, VA': { lat: 38.6582, lng: -77.2497 },
+        'MANASSAS, VA': { lat: 38.7509, lng: -77.4753 },
+        'LEESBURG, VA': { lat: 39.1157, lng: -77.5636 },
+        'FREDERICKSBURG, VA': { lat: 38.3032, lng: -77.4605 },
+        'NORFOLK, VA': { lat: 36.8468, lng: -76.2852 },
+        'VIRGINIA BEACH, VA': { lat: 36.8529, lng: -75.9780 },
+        'CHARLOTTESVILLE, VA': { lat: 38.0293, lng: -78.4767 },
+        // California
+        'LOS ANGELES, CA': { lat: 34.0522, lng: -118.2437 },
+        'SAN FRANCISCO, CA': { lat: 37.7749, lng: -122.4194 },
+        'SAN DIEGO, CA': { lat: 32.7157, lng: -117.1611 },
+        'SACRAMENTO, CA': { lat: 38.5816, lng: -121.4944 },
+        'SAN JOSE, CA': { lat: 37.3382, lng: -121.8863 },
+        'OAKLAND, CA': { lat: 37.8044, lng: -122.2712 },
+        // New York
+        'NEW YORK, NY': { lat: 40.7128, lng: -74.0060 },
+        'BUFFALO, NY': { lat: 42.8864, lng: -78.8784 },
+        'ROCHESTER, NY': { lat: 43.1566, lng: -77.6088 },
+        'ALBANY, NY': { lat: 42.6526, lng: -73.7562 },
+        // Texas
+        'HOUSTON, TX': { lat: 29.7604, lng: -95.3698 },
+        'DALLAS, TX': { lat: 32.7767, lng: -96.7970 },
+        'AUSTIN, TX': { lat: 30.2672, lng: -97.7431 },
+        'SAN ANTONIO, TX': { lat: 29.4241, lng: -98.4936 },
+        // Florida
+        'MIAMI, FL': { lat: 25.7617, lng: -80.1918 },
+        'ORLANDO, FL': { lat: 28.5383, lng: -81.3792 },
+        'TAMPA, FL': { lat: 27.9506, lng: -82.4572 },
+        'JACKSONVILLE, FL': { lat: 30.3322, lng: -81.6557 },
+        // Illinois
+        'CHICAGO, IL': { lat: 41.8781, lng: -87.6298 },
+        'SPRINGFIELD, IL': { lat: 39.7817, lng: -89.6501 },
+        // Pennsylvania
+        'PHILADELPHIA, PA': { lat: 39.9526, lng: -75.1652 },
+        'PITTSBURGH, PA': { lat: 40.4406, lng: -79.9959 },
+        // Maryland
+        'BALTIMORE, MD': { lat: 39.2904, lng: -76.6122 },
+        'ROCKVILLE, MD': { lat: 39.0840, lng: -77.1528 },
+        'BETHESDA, MD': { lat: 38.9847, lng: -77.0947 },
+        'SILVER SPRING, MD': { lat: 38.9907, lng: -77.0261 },
+        // Washington DC
+        'WASHINGTON, DC': { lat: 38.9072, lng: -77.0369 },
+        // Massachusetts
+        'BOSTON, MA': { lat: 42.3601, lng: -71.0589 },
+        'CAMBRIDGE, MA': { lat: 42.3736, lng: -71.1097 },
+        // Other common cities
+        'ATLANTA, GA': { lat: 33.7490, lng: -84.3880 },
+        'SEATTLE, WA': { lat: 47.6062, lng: -122.3321 },
+        'DENVER, CO': { lat: 39.7392, lng: -104.9903 },
+        'PHOENIX, AZ': { lat: 33.4484, lng: -112.0740 },
+        'DETROIT, MI': { lat: 42.3314, lng: -83.0458 },
+        'MINNEAPOLIS, MN': { lat: 44.9778, lng: -93.2650 },
+        'PORTLAND, OR': { lat: 45.5152, lng: -122.6784 }
     };
 
+    // Try exact match first
     const key = `${city.toUpperCase()}, ${state.toUpperCase()}`;
-    return coordinates[key] || { lat: 38.8462, lng: -77.3064 };
+    let baseCoords = coordinates[key];
+    
+    // If not found, try city only (for common cities)
+    if (!baseCoords) {
+        const cityOnlyKey = city.toUpperCase();
+        // Only use city-only lookup for very common cities
+        const cityOnlyCoords = {
+            'FAIRFAX': { lat: 38.8462, lng: -77.3064 },
+            'ARLINGTON': { lat: 38.8816, lng: -77.0910 },
+            'ALEXANDRIA': { lat: 38.8048, lng: -77.0469 },
+            'RICHMOND': { lat: 37.5407, lng: -77.4360 }
+        };
+        baseCoords = cityOnlyCoords[cityOnlyKey];
+    }
+    
+    // Default fallback (Fairfax, VA area)
+    if (!baseCoords) {
+        console.warn(`⚠️ Coordinates not found for ${city}, ${state}, using default`);
+        baseCoords = { lat: 38.8462, lng: -77.3064 };
+    }
+    
+    // Create a spiral pattern to spread out markers when multiple doctors are in same location
+    // This ensures all markers are visible even when doctors share the same city
+    const angle = (index * 0.8); // Angle in radians
+    const radius = 0.008 + (index * 0.002); // Increasing radius for each marker (up to ~2km spread)
+    
+    const offsetLat = Math.cos(angle) * radius;
+    const offsetLng = Math.sin(angle) * radius;
+    
+    return {
+        lat: baseCoords.lat + offsetLat,
+        lng: baseCoords.lng + offsetLng
+    };
 }
 
 function calculateExperience(graduationYear) {

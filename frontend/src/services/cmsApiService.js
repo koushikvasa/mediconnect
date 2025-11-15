@@ -26,7 +26,7 @@ export class CMSApiService {
             if (criteria.specialty) params.append('specialty', criteria.specialty);
             if (symptoms) params.append('symptoms', symptoms);
             if (criteria.age) params.append('age', criteria.age);
-            params.append('limit', '20');
+            params.append('limit', '10');
 
             const backendUrl = `${this.backendUrl}/doctors/search?${params}`;
             console.log('🔗 Backend URL:', backendUrl);

@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import fs from 'fs';
 import csv from 'csv-parser';
+import specialtyRoutes from './routes/specialtyRoutes.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -12,6 +13,9 @@ app.use(cors({
     credentials: true
 }));
 app.use(express.json());
+
+// Register routes
+app.use(specialtyRoutes);
 
 let doctorsData = [];
 

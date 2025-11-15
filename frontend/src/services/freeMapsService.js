@@ -248,25 +248,95 @@ class FreeMapsService {
     // Add markers to map for healthcare providers
     addHealthcareMarkers(map, providers) {
         const markers = [];
-
-        providers.forEach(provider => {
-            if (provider.coordinates) {
-                const marker = L.marker([provider.coordinates.lat, provider.coordinates.lng])
-                    .addTo(map)
-                    .bindPopup(`
-            <div style="min-width: 200px;">
-              <h3 style="margin: 0 0 8px 0; color: #2563eb;">${provider.name}</h3>
-              <p style="margin: 4px 0; color: #666;">${provider.specialty}</p>
-              <p style="margin: 4px 0; color: #666;">${provider.address}</p>
-              <p style="margin: 4px 0; color: #059669;">⭐ ${provider.rating}/5</p>
-              <p style="margin: 4px 0; color: #dc2626;">${provider.distance?.text || 'Distance not available'} away</p>
-            </div>
-          `);
-
-                markers.push(marker);
+        let markerCount = 0;
+        
+        // Group providers by location to handle clustering
+        const locationGroups = new Map();
+        
+        providers.forEach((provider, index) => {
+            if (provider.coordinates && 
+                provider.coordinates.lat && 
+                provider.coordinates.lng &&
+                !isNaN(provider.coordinates.lat) &&
+                !isNaN(provider.coordinates.lng)) {
+                
+                // Round coordinates to group nearby providers
+                const latKey = Math.round(provider.coordinates.lat * 1000) / 1000;
+                const lngKey = Math.round(provider.coordinates.lng * 1000) / 1000;
+                const locationKey = `${latKey},${lngKey}`;
+                
+                if (!locationGroups.has(locationKey)) {
+                    locationGroups.set(locationKey, []);
+                }
+                locationGroups.get(locationKey).push({ provider, index });
             }
         });
 
+        // Create markers, adjusting positions for providers at same location
+        locationGroups.forEach((group, locationKey) => {
+            group.forEach(({ provider, index }, groupIndex) => {
+                let finalLat = provider.coordinates.lat;
+                let finalLng = provider.coordinates.lng;
+                
+                // If multiple providers at same location, spread them in a small circle
+                if (group.length > 1) {
+                    const angle = (groupIndex * (2 * Math.PI / group.length));
+                    const radius = 0.003; // ~300m spread
+                    finalLat = provider.coordinates.lat + (Math.cos(angle) * radius);
+                    finalLng = provider.coordinates.lng + (Math.sin(angle) * radius);
+                }
+                
+                // Use a distinct icon color for healthcare providers with number
+                const doctorIcon = L.divIcon({
+                    className: 'doctor-marker',
+                    html: `<div style="
+                        background: #ef4444; 
+                        width: 20px; 
+                        height: 20px; 
+                        border-radius: 50%; 
+                        border: 3px solid white; 
+                        box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+                        position: relative;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                    ">
+                        <span style="
+                            color: white;
+                            font-size: 11px;
+                            font-weight: bold;
+                            line-height: 1;
+                       ">${index + 1}</span>
+                    </div>`,
+                    iconSize: [20, 20],
+                    iconAnchor: [10, 10]
+                });
+
+                const marker = L.marker(
+                    [finalLat, finalLng],
+                    { icon: doctorIcon }
+                )
+                .addTo(map)
+                .bindPopup(`
+                    <div style="min-width: 200px;">
+                        <h3 style="margin: 0 0 8px 0; color: #2563eb; font-size: 14px; font-weight: bold;">${provider.name || 'Doctor'}</h3>
+                        <p style="margin: 4px 0; color: #666; font-size: 12px;"><strong>Specialty:</strong> ${provider.specialty || 'N/A'}</p>
+                        <p style="margin: 4px 0; color: #666; font-size: 12px;"><strong>Location:</strong> ${provider.location || provider.address || 'N/A'}</p>
+                        <p style="margin: 4px 0; color: #666; font-size: 12px;"><strong>Hospital:</strong> ${provider.hospital || 'N/A'}</p>
+                        ${provider.rating ? `<p style="margin: 4px 0; color: #059669; font-size: 12px;">⭐ ${Number(provider.rating).toFixed(1)}/5</p>` : ''}
+                        ${provider.consultationFee ? `<p style="margin: 4px 0; color: #dc2626; font-size: 12px; font-weight: bold;">💰 Consultation: $${provider.consultationFee}</p>` : ''}
+                        ${provider.distance?.text ? `<p style="margin: 4px 0; color: #6b7280; font-size: 12px;">📍 ${provider.distance.text} away</p>` : ''}
+                    </div>
+                `);
+
+                markers.push(marker);
+                markerCount++;
+                console.log(`📍 Added marker ${markerCount} for ${provider.name} at [${finalLat.toFixed(6)}, ${finalLng.toFixed(6)}]`);
+            });
+        });
+
+        console.log(`✅ Total markers added: ${markerCount} out of ${providers.length} providers`);
+        console.log(`📍 Location groups: ${locationGroups.size} unique locations`);
         return markers;
     }
 

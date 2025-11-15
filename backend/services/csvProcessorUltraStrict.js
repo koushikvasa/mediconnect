@@ -81,36 +81,75 @@ export class CSVProcessorUltraStrict {
 
             console.log('🚨 ULTRA-STRICT SEARCH:', criteria);
 
-            const { location, symptoms, age, limit = 20 } = criteria;
+            const { location, symptoms, age, specialty, limit = 20 } = criteria;
             const symptomsLower = (symptoms || '').toLowerCase();
             const ageNum = parseInt(age) || 0;
 
-            // ULTRA-STRICT FILTERING: Only return relevant specialties
-            let filteredDoctors = this.applyUltraStrictFiltering(this.doctorsCache, symptomsLower, ageNum);
+            // If specialty is explicitly provided (from Gemini AI), use it directly
+            let filteredDoctors = [];
+            if (specialty && specialty.trim()) {
+                console.log(`🎯 Using provided specialty: ${specialty}`);
+                const specialtyUpper = specialty.toUpperCase();
+                filteredDoctors = this.doctorsCache.filter(doctor => {
+                    const doctorSpecialty = (doctor.primary_specialty || '').toUpperCase();
+                    return doctorSpecialty.includes(specialtyUpper) || specialtyUpper.includes(doctorSpecialty);
+                });
+                console.log(`✅ Found ${filteredDoctors.length} doctors with specialty: ${specialty}`);
+            } else {
+                // ULTRA-STRICT FILTERING: Only return relevant specialties based on symptoms
+                filteredDoctors = this.applyUltraStrictFiltering(this.doctorsCache, symptomsLower, ageNum);
+            }
 
             console.log(`🎯 ULTRA-STRICT: After specialty filtering: ${filteredDoctors.length} doctors`);
 
-            // FIXED: Better location parsing
+            // FIXED: Better location parsing - require BOTH city AND state when both provided
             if (location && location.trim()) {
-                const locationParts = location.toLowerCase().split(',').map(part => part.trim());
-                const city = locationParts[0];
-                const state = locationParts[1] ? locationParts[1].toUpperCase() : null;
+                const locationParts = location.split(',').map(part => part.trim());
+                const city = locationParts[0] ? locationParts[0].toLowerCase() : '';
+                const state = locationParts[1] ? locationParts[1].toUpperCase().trim() : null;
+
+                // Validate state format (should be 2 letters)
+                if (state && state.length !== 2) {
+                    console.warn(`⚠️ State should be 2-letter abbreviation, got: "${state}"`);
+                }
 
                 filteredDoctors = filteredDoctors.filter(doctor => {
-                    const doctorCity = (doctor.city || '').toLowerCase();
-                    const doctorState = (doctor.state || '').toUpperCase();
+                    const doctorCity = (doctor.city || '').toLowerCase().trim();
+                    const doctorState = (doctor.state || '').toUpperCase().trim();
 
-                    // Match city OR state if provided
-                    if (state) {
-                        return doctorCity.includes(city) || doctorState === state;
-                    } else {
-                        // If only city or general location provided, be more lenient
+                    // If both city and state provided, require BOTH to match
+                    if (state && city) {
+                        const cityMatch = doctorCity === city || doctorCity.includes(city) || city.includes(doctorCity);
+                        const stateMatch = doctorState === state;
+                        
+                        if (cityMatch && stateMatch) {
+                            console.log(`✅ Match: ${doctorCity}, ${doctorState} matches ${city}, ${state}`);
+                        }
+                        
+                        return cityMatch && stateMatch;
+                    } else if (state) {
+                        // Only state provided
+                        return doctorState === state;
+                    } else if (city) {
+                        // Only city provided, be more lenient
                         return doctorCity.includes(city) ||
-                            doctorState.includes(location.toUpperCase()) ||
+                            doctorCity.includes(location.toLowerCase()) ||
                             (doctor.zip_code && doctor.zip_code.includes(location));
+                    } else {
+                        // No location filter
+                        return true;
                     }
                 });
-                console.log(`📍 ULTRA-STRICT: After location filtering: ${filteredDoctors.length} doctors`);
+                
+                // Log sample of filtered doctors for debugging
+                if (filteredDoctors.length > 0) {
+                    console.log(`📍 ULTRA-STRICT: After location filtering (city: "${city}", state: "${state}"): ${filteredDoctors.length} doctors`);
+                    console.log('📍 Sample matched locations:', filteredDoctors.slice(0, 3).map(d => `${d.city}, ${d.state}`));
+                } else {
+                    console.warn(`⚠️ ULTRA-STRICT: No doctors found for location "${city}, ${state}"`);
+                    console.log('📍 Sample available locations in CSV:', 
+                        [...new Set(this.doctorsCache.slice(0, 20).map(d => `${d.city}, ${d.state}`))].slice(0, 10));
+                }
             }
 
             // Remove duplicates
@@ -201,6 +240,18 @@ export class CSVProcessorUltraStrict {
             }
 
             // FOR ADULTS - More specialties allowed but still restricted
+            if (symptomsLower.includes('chest') || symptomsLower.includes('heart') || symptomsLower.includes('cardiac') || symptomsLower.includes('cardio')) {
+                // For chest pain/heart issues: cardiology, emergency medicine, internal medicine
+                const cardiacSpecialties = [
+                    'CARDIOLOGY',
+                    'CARDIOVASCULAR',
+                    'INTERNAL MEDICINE',
+                    'EMERGENCY MEDICINE',
+                    'FAMILY PRACTICE'
+                ];
+                return cardiacSpecialties.some(spec => specialty.includes(spec));
+            }
+
             if (symptomsLower.includes('throat') || symptomsLower.includes('sore throat')) {
                 // For sore throat in adults: family doctors, internists, ENT
                 const adultThroatSpecialties = [
@@ -210,6 +261,48 @@ export class CSVProcessorUltraStrict {
                     'OTOLARYNGOLOGY'
                 ];
                 return adultThroatSpecialties.some(spec => specialty.includes(spec));
+            }
+
+            if (symptomsLower.includes('breath') || symptomsLower.includes('lung') || symptomsLower.includes('respiratory') || symptomsLower.includes('asthma')) {
+                // For breathing issues: pulmonology, emergency medicine, internal medicine
+                const respiratorySpecialties = [
+                    'PULMONOLOGY',
+                    'PULMONARY',
+                    'INTERNAL MEDICINE',
+                    'EMERGENCY MEDICINE',
+                    'FAMILY PRACTICE'
+                ];
+                return respiratorySpecialties.some(spec => specialty.includes(spec));
+            }
+
+            if (symptomsLower.includes('stomach') || symptomsLower.includes('abdominal') || symptomsLower.includes('digestive') || symptomsLower.includes('gastro')) {
+                // For digestive issues: gastroenterology, internal medicine
+                const digestiveSpecialties = [
+                    'GASTROENTEROLOGY',
+                    'INTERNAL MEDICINE',
+                    'FAMILY PRACTICE'
+                ];
+                return digestiveSpecialties.some(spec => specialty.includes(spec));
+            }
+
+            if (symptomsLower.includes('headache') || symptomsLower.includes('neurolog') || symptomsLower.includes('seizure')) {
+                // For neurological issues: neurology, emergency medicine
+                const neuroSpecialties = [
+                    'NEUROLOGY',
+                    'NEUROSURGERY',
+                    'EMERGENCY MEDICINE',
+                    'FAMILY PRACTICE'
+                ];
+                return neuroSpecialties.some(spec => specialty.includes(spec));
+            }
+
+            if (symptomsLower.includes('skin') || symptomsLower.includes('rash') || symptomsLower.includes('dermat')) {
+                // For skin issues: dermatology
+                const skinSpecialties = [
+                    'DERMATOLOGY',
+                    'FAMILY PRACTICE'
+                ];
+                return skinSpecialties.some(spec => specialty.includes(spec));
             }
 
             // If we get here and it's an adult with no specific symptoms, allow primary care
