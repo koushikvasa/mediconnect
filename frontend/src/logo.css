@@ -32,15 +32,15 @@
 
 /* Massive Hero Logo */
 .massive-logo-wrapper {
-  width: 50%;
+  width: 100%;
   display: flex;
   justify-content: center;
   padding: 3rem 0;
-  background: linear-gradient(135deg, #f9f6ff 0%, #ffffff 100%);
+  background: linear-gradient(135deg, #f3eeff 0%, #e8dfff 100%);
   position: relative;
   overflow: hidden;
   margin-top: 130px;
-  left:25%;
+  left: 0;
 }
 
 .massive-logo-img {

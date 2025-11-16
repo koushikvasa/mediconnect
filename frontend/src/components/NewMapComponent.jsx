@@ -114,10 +114,18 @@ const NewMapComponent = ({ providers, center, zoom = 13, height = '500px', searc
         return filtered;
     }, [providers, geocodedProviders]);
 
-    // Geocode search location if no valid providers
+    // Always geocode search location when provided (to ensure correct map center)
     useEffect(() => {
         const geocodeSearchLocation = async (location) => {
             if (!location || location.trim() === '') return;
+            
+            // Check if we already have geocoded location for this search location
+            const locationKey = location.trim().toLowerCase();
+            if (geocodedLocation && geocodedLocation.address && 
+                geocodedLocation.address.toLowerCase().includes(locationKey)) {
+                console.log(`📍 Using cached geocoded location for: ${location}`);
+                return;
+            }
             
             setGeocodingLocation(true);
             try {
@@ -142,7 +150,11 @@ const NewMapComponent = ({ providers, center, zoom = 13, height = '500px', searc
                         };
                         setGeocodedLocation(coords);
                         console.log(`✅ Geocoded "${location}": [${coords.lat}, ${coords.lng}]`);
+                    } else {
+                        console.warn(`⚠️ No geocoding results for: ${location}`);
                     }
+                } else {
+                    console.error(`❌ Geocoding failed for ${location}: ${response.status}`);
                 }
             } catch (error) {
                 console.error('Error geocoding location:', error);
@@ -151,11 +163,11 @@ const NewMapComponent = ({ providers, center, zoom = 13, height = '500px', searc
             }
         };
 
-        // If no valid providers, geocode the search location
-        if (validProviders.length === 0 && searchLocation) {
+        // Always geocode search location when provided (prioritize search location over center prop)
+        if (searchLocation) {
             geocodeSearchLocation(searchLocation);
         }
-    }, [validProviders.length, searchLocation]);
+    }, [searchLocation]); // Only depend on searchLocation, not validProviders
 
     // Calculate bounds from valid providers or use geocoded location
     useEffect(() => {
@@ -169,62 +181,95 @@ const NewMapComponent = ({ providers, center, zoom = 13, height = '500px', searc
             return;
         }
         
+        // PRIORITY 1: Use valid providers if available and they match the search location
         if (validProviders.length > 0) {
-            const lats = validProviders.map(p => p.coordinates.lat);
-            const lngs = validProviders.map(p => p.coordinates.lng);
+            // Check if providers match the search location (validate they're in the right city)
+            const searchLocationLower = (searchLocation || '').toLowerCase();
+            const providersMatchLocation = validProviders.some(p => {
+                const location = (p.location || p.address || '').toLowerCase();
+                return searchLocationLower && location.includes(searchLocationLower.split(',')[0].trim());
+            });
             
-            const minLat = Math.min(...lats);
-            const maxLat = Math.max(...lats);
-            const minLng = Math.min(...lngs);
-            const maxLng = Math.max(...lngs);
+            // If providers match search location, use them
+            if (providersMatchLocation || !searchLocation) {
+                const lats = validProviders.map(p => p.coordinates.lat);
+                const lngs = validProviders.map(p => p.coordinates.lng);
+                
+                const minLat = Math.min(...lats);
+                const maxLat = Math.max(...lats);
+                const minLng = Math.min(...lngs);
+                const maxLng = Math.max(...lngs);
 
-            // Add padding (10% on each side)
-            const latPadding = (maxLat - minLat) * 0.1 || 0.01;
-            const lngPadding = (maxLng - minLng) * 0.1 || 0.01;
+                // Add padding (10% on each side)
+                const latPadding = (maxLat - minLat) * 0.1 || 0.01;
+                const lngPadding = (maxLng - minLng) * 0.1 || 0.01;
 
-            const bounds = {
-                minLat: minLat - latPadding,
-                maxLat: maxLat + latPadding,
-                minLng: minLng - lngPadding,
-                maxLng: maxLng + lngPadding
-            };
+                const bounds = {
+                    minLat: minLat - latPadding,
+                    maxLat: maxLat + latPadding,
+                    minLng: minLng - lngPadding,
+                    maxLng: maxLng + lngPadding
+                };
 
-            setMapBounds(bounds);
-            
-            // Create OpenStreetMap embed URL with bounds and ALL markers
-            const bbox = `${bounds.minLng},${bounds.minLat},${bounds.maxLng},${bounds.maxLat}`;
-            const avgLat = (minLat + maxLat) / 2;
-            const avgLng = (minLng + maxLng) / 2;
-            
-            // Build markers string for all providers
-            // OpenStreetMap embed URL format: marker=lat1,lng1&marker=lat2,lng2&marker=lat3,lng3
-            const markerParams = validProviders.map(p => `marker=${p.coordinates.lat},${p.coordinates.lng}`).join('&');
-            
-            // Use OpenStreetMap export/embed with multiple markers
-            // Each marker is added as a separate parameter
-            const url = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&${markerParams}`;
-            setMapUrl(url);
-            
-            console.log(`📍 Added ${validProviders.length} markers to map`);
-            
-            console.log(`📍 Map bounds: ${bbox}`);
-            console.log(`📍 Map center: [${avgLat.toFixed(6)}, ${avgLng.toFixed(6)}]`);
-            console.log(`📍 Showing ${validProviders.length} providers`);
-        } else if (geocodedLocation) {
-            // Use geocoded search location
+                setMapBounds(bounds);
+                
+                // Create OpenStreetMap embed URL with bounds and ALL markers
+                const bbox = `${bounds.minLng},${bounds.minLat},${bounds.maxLng},${bounds.maxLat}`;
+                const avgLat = (minLat + maxLat) / 2;
+                const avgLng = (minLng + maxLng) / 2;
+                
+                // Build markers string for all providers
+                // OpenStreetMap embed URL format: marker=lat1,lng1&marker=lat2,lng2&marker=lat3,lng3
+                const markerParams = validProviders.map(p => `marker=${p.coordinates.lat},${p.coordinates.lng}`).join('&');
+                
+                // Use OpenStreetMap export/embed with multiple markers
+                // Each marker is added as a separate parameter
+                const url = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&${markerParams}`;
+                setMapUrl(url);
+                
+                console.log(`📍 Added ${validProviders.length} markers to map`);
+                console.log(`📍 Map bounds: ${bbox}`);
+                console.log(`📍 Map center: [${avgLat.toFixed(6)}, ${avgLng.toFixed(6)}]`);
+                console.log(`📍 Showing ${validProviders.length} providers`);
+                return;
+            } else {
+                // Providers don't match search location - use geocoded search location instead
+                console.warn(`⚠️ Provider coordinates don't match search location "${searchLocation}". Using geocoded search location.`);
+            }
+        }
+        
+        // PRIORITY 2: Use geocoded search location (always prefer this over center prop)
+        if (geocodedLocation) {
             const { lat, lng } = geocodedLocation;
             const bbox = `${lng - 0.02},${lat - 0.02},${lng + 0.02},${lat + 0.02}`;
-            const url = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${lat},${lng}`;
+            
+            // Add markers for valid providers if we have any (even if they don't match)
+            let markerParams = `marker=${lat},${lng}`;
+            if (validProviders.length > 0) {
+                const providerMarkers = validProviders.map(p => `marker=${p.coordinates.lat},${p.coordinates.lng}`).join('&');
+                markerParams += `&${providerMarkers}`;
+            }
+            
+            const url = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&${markerParams}`;
             setMapUrl(url);
             console.log(`📍 Map showing geocoded search location: ${searchLocation} at [${lat.toFixed(6)}, ${lng.toFixed(6)}]`);
-        } else if (center) {
-            // Use provided center if no valid providers
+            if (validProviders.length > 0) {
+                console.log(`📍 Also showing ${validProviders.length} provider markers`);
+            }
+            return;
+        }
+        
+        // PRIORITY 3: Use provided center as last resort (but log warning if search location exists)
+        if (center) {
+            if (searchLocation && !geocodingLocation) {
+                console.warn(`⚠️ Using center prop [${center[0]}, ${center[1]}] but search location "${searchLocation}" was not geocoded yet.`);
+            }
             const [lat, lng] = center;
             const bbox = `${lng - 0.01},${lat - 0.01},${lng + 0.01},${lat + 0.01}`;
             const url = `https://www.openstreetmap.org/export/embed.html?bbox=${bbox}&layer=mapnik&marker=${lat},${lng}`;
             setMapUrl(url);
         }
-    }, [validProviders, center, geocodedLocation, searchLocation, selectedProvider]);
+    }, [validProviders, center, geocodedLocation, searchLocation, selectedProvider, geocodingLocation]);
 
     if (!mapUrl) {
         return (

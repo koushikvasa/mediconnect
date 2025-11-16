@@ -235,10 +235,11 @@ export const findMatchingDoctors = async (criteria, symptoms) => {
     try {
         console.log('🎯 Finding matching doctors with criteria:', criteria);
 
-        // Step 1: Use Gemini AI to match symptoms to specialty
+        // Step 1: Use Gemini AI to match symptoms to specialty (only if not already provided)
         let specialty = criteria.specialty;
         let specialtyMatchResult = null;
 
+        // OPTIMIZED: Skip AI call if specialty is already provided (prevents duplicate calls)
         if (!specialty && symptoms) {
             console.log('🤖 Using Gemini AI to determine specialty from symptoms...');
             specialtyMatchResult = await matchSymptomsToSpecialty(symptoms, {
@@ -252,7 +253,10 @@ export const findMatchingDoctors = async (criteria, symptoms) => {
                 console.log('✅ Gemini AI recommended specialty:', specialty);
             } else {
                 console.log('⚠️ Using fallback specialty:', specialtyMatchResult.specialty);
+                specialty = specialtyMatchResult.specialty || specialty;
             }
+        } else if (specialty) {
+            console.log('✅ Specialty already provided, skipping AI call:', specialty);
         }
 
         // Step 2: Use the CMS API service to get real doctors with the matched specialty
@@ -263,27 +267,30 @@ export const findMatchingDoctors = async (criteria, symptoms) => {
 
         const doctors = await cmsApiService.findRealDoctors(criteriaWithSpecialty, symptoms);
 
-        // Predict consultation fees using Gemini AI for each doctor
-        const doctorsWithFees = await Promise.all(doctors.map(async (doctor) => {
+        // Use fallback fees to avoid multiple AI calls (performance optimization)
+        // Fee prediction with AI is expensive - using fallback for now
+        const doctorsWithFees = doctors.map((doctor) => {
             if (doctor.consultationFee && doctor.consultationFee > 0) {
                 // Fee already set, use it
                 return doctor;
             }
 
-            // Predict fee based on specialty and location
+            // Use fallback fee calculation (no AI call) for better performance
             const region = doctor.location || criteria.location || 'United States';
-            const feeResult = await predictConsultationFee(
-                doctor.specialty || specialty,
-                region,
-                doctor.experience
-            );
+            const baseFee = doctor.specialty?.toUpperCase().includes('SURGERY') ? 350 : 
+                          doctor.specialty?.toUpperCase().includes('CARDIOLOGY') ? 300 :
+                          doctor.specialty?.toUpperCase().includes('ONCOLOGY') ? 400 :
+                          200;
+            
+            const experienceMultiplier = doctor.experience ? 1 + (doctor.experience / 100) : 1;
+            const estimatedFee = Math.round(baseFee * experienceMultiplier);
 
             return {
                 ...doctor,
-                consultationFee: feeResult.fee,
-                feeSource: feeResult.fallback ? 'fallback' : 'gemini_ai'
+                consultationFee: estimatedFee,
+                feeSource: 'fallback_fast'
             };
-        }));
+        });
 
         return {
             success: true,

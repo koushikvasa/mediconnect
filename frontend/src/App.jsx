@@ -30,6 +30,8 @@ import {
 } from './services/precisionConsultMatchService';
 
 import ClinicalNexusAcademy from './components/ClinicalNexusAcademy.jsx';
+import Anatomy3DViewer from './components/Anatomy3DViewer.jsx';
+import './components/Anatomy3DViewer.css';
 
 // Import Free Maps Service
 import freeMapsService from './services/freeMapsService';
@@ -449,6 +451,8 @@ function App() {
     const [isMenuOpen, setIsMenuOpen] = useState(false);
     const [isBottom, setIsBottom] = useState(false);
     const [activeSpecialty, setActiveSpecialty] = useState(null);
+    const [showAnatomyViewer, setShowAnatomyViewer] = useState(false);
+    const [selectedSpecialtyFor3D, setSelectedSpecialtyFor3D] = useState(null);
     const [userRatings, setUserRatings] = useState({});
     const [hoveredAvatar, setHoveredAvatar] = useState(null);
     const [showChat, setShowChat] = useState(false);
@@ -834,11 +838,8 @@ function App() {
             return;
         }
 
-        // Show the specialty recommendation to the patient (it's already set in state)
-        // Wait a moment so user can see the specialty recommendation
-        await new Promise(resolve => setTimeout(resolve, 500));
-
         // Step 2: Use the recommended specialty to find doctors from CSV
+        // OPTIMIZED: Removed 500ms delay for faster response
         console.log('🔍 Step 2: Finding doctors with specialty:', specialtyRecommendation.recommendedSpecialty);
         
         // IMPROVED: Better location processing
@@ -2023,8 +2024,27 @@ function App() {
     };
 
     const SpecialtyCard = ({ specialty }) => {
+        const handleCardClick = (e) => {
+            // Don't trigger if clicking on the consultation button
+            if (e.target.closest('.consultation-btn')) {
+                return;
+            }
+            setSelectedSpecialtyFor3D(specialty);
+            setShowAnatomyViewer(true);
+        };
+
+        const handleConsultationClick = (e) => {
+            e.stopPropagation();
+            // Handle consultation booking logic here
+            console.log('Book consultation for:', specialty.name);
+        };
+
         return (
-            <div className={`specialty-card specialty-${specialty.name.toLowerCase().replace(/\s+/g, '-')}`}>
+            <div 
+                className={`specialty-card specialty-${specialty.name.toLowerCase().replace(/\s+/g, '-')}`}
+                onClick={handleCardClick}
+                style={{ cursor: 'pointer' }}
+            >
                 <div className="specialty-content">
                     <div className={`specialty-icon icon-${specialty.name.toLowerCase().replace(/\s+/g, '-')}`}>
                         {specialty.icon}
@@ -2039,7 +2059,11 @@ function App() {
                     </div>
                 </div>
                 <div className="specialty-btn-container">
-                    <button className="specialty-btn">
+                    <button 
+                        className="specialty-btn consultation-btn"
+                        onClick={handleConsultationClick}
+                        title="Book Consultation"
+                    >
                         Book Consultation
                     </button>
                 </div>
@@ -2505,7 +2529,11 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                 key={specialty.name}
                                 className="learning-card hidden stagger"
                                 data-delay={i * 0.1}
-                                onClick={() => setActiveSpecialty(specialty)}
+                                onClick={() => {
+                                    setSelectedSpecialtyFor3D(specialty);
+                                    setShowAnatomyViewer(true);
+                                }}
+                                style={{ cursor: 'pointer' }}
                             >
                                 <div className={`learning-icon icon-${specialty.name.toLowerCase().replace(/\s+/g, '-')}`}>
                                     {specialty.icon}
@@ -3581,6 +3609,17 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                         </div>
                     </div>
                 </div>
+            )}
+
+            {/* 3D Anatomy Viewer Modal */}
+            {showAnatomyViewer && selectedSpecialtyFor3D && (
+                <Anatomy3DViewer
+                    specialty={selectedSpecialtyFor3D}
+                    onClose={() => {
+                        setShowAnatomyViewer(false);
+                        setSelectedSpecialtyFor3D(null);
+                    }}
+                />
             )}
 
             {/* Chat Toggle Button */}

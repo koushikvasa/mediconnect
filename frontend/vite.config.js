@@ -46,6 +46,6 @@ export default defineConfig({
     },
     optimizeDeps: {
         exclude: ['lucide-react'],
-        include: ['@google/generative-ai', 'leaflet']
+        include: ['@google/generative-ai', 'leaflet', '@google/model-viewer']
     }
 })

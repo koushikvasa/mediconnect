@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
+    "@google/model-viewer": "^4.1.0",
     "@supabase/supabase-js": "^2.38.0",
     "buffer": "^6.0.3",
     "cors": "^2.8.5",
@@ -30,6 +31,7 @@
     "react-leaflet": "^4.2.1",
     "react-markdown": "^10.1.0",
     "stream-browserify": "^3.0.0",
+    "three": "^0.181.1",
     "util": "^0.12.5",
     "uuid": "^9.0.1",
     "web-vitals": "^3.5.0"
