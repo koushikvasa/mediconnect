@@ -3,6 +3,7 @@ import cors from 'cors';
 import fs from 'fs';
 import csv from 'csv-parser';
 import specialtyRoutes from './routes/specialtyRoutes.js';
+import doctorsRoutes from './routes/doctors.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -16,6 +17,7 @@ app.use(express.json());
 
 // Register routes
 app.use(specialtyRoutes);
+app.use('/api/doctors', doctorsRoutes); // Register ultra-strict doctors routes
 
 let doctorsData = [];
 
@@ -85,52 +87,8 @@ app.get('/health', (req, res) => {
     });
 });
 
-app.get('/api/doctors/search', (req, res) => {
-    try {
-        const { location, specialty, symptoms } = req.query;
-
-        console.log('🔍 Search request:', { location, specialty, symptoms });
-
-        const criteria = {
-            location: location || '',
-            specialty: specialty || '',
-            symptoms: symptoms || ''
-        };
-
-        const doctors = searchDoctors(criteria);
-
-        const enhancedDoctors = doctors.map((doctor, index) => ({
-            id: doctor.npi,
-            name: `Dr. ${doctor.firstName} ${doctor.lastName}`,
-            specialty: doctor.specialty || 'General Practice',
-            hospital: doctor.facility || `${doctor.city} Medical Center`,
-            location: `${doctor.city}, ${doctor.state}`,
-            coordinates: getCoordinates(doctor.city, doctor.state),
-            rating: 4.0 + (Math.random() * 0.8),
-            experience: 5 + Math.floor(Math.random() * 25),
-            phone: doctor.phone,
-            address: `${doctor.city}, ${doctor.state} ${doctor.zipCode}`,
-            isReal: true,
-            source: "CMS Real Data"
-        }));
-
-        res.json({
-            success: true,
-            matches: enhancedDoctors,
-            totalMatches: enhancedDoctors.length,
-            dataSource: 'cms_database',
-            timestamp: new Date().toISOString()
-        });
-
-    } catch (error) {
-        console.error('Search error:', error);
-        res.status(500).json({
-            success: false,
-            error: error.message,
-            matches: []
-        });
-    }
-});
+// OLD ROUTE REMOVED - Now using /api/doctors/search from doctorsRoutes with ultra-strict filtering
+// This route is handled by the doctors router which uses csvProcessorUltraStrict
 
 function getCoordinates(city, state) {
     const coordinates = {

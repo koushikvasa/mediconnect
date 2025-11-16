@@ -140,6 +140,30 @@ const MapComponent = ({ providers, center, zoom = 12, height = '400px', userLoca
         }
     }, [providers]);
 
+    // Update map center when center prop changes
+    useEffect(() => {
+        if (mapInstance.current && center && center.length === 2) {
+            const [lat, lng] = center;
+            if (!isNaN(lat) && !isNaN(lng)) {
+                console.log(`📍 Updating map center to: [${lat}, ${lng}]`);
+                mapInstance.current.setView([lat, lng], mapInstance.current.getZoom());
+                
+                // If we have markers, fit bounds to include them and the new center
+                if (markersRef.current.length > 0) {
+                    const group = new L.featureGroup(markersRef.current);
+                    if (userMarkerRef.current) {
+                        group.addLayer(userMarkerRef.current);
+                    }
+                    // Add center point temporarily to bounds
+                    const centerMarker = L.marker([lat, lng]);
+                    group.addLayer(centerMarker);
+                    mapInstance.current.fitBounds(group.getBounds().pad(0.1));
+                    group.removeLayer(centerMarker);
+                }
+            }
+        }
+    }, [center]);
+
     // Update user location
     useEffect(() => {
         if (mapInstance.current && userLocation) {

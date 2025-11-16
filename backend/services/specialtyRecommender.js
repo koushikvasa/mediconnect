@@ -1,9 +1,11 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { csvProcessorUltraStrict } from './csvProcessorUltraStrict.js';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
 
 /**
  * Use Gemini to recommend the best specialty based on patient symptoms
+ * Uses specialties from the CSV database
  */
 export async function recommendSpecialty({ symptoms, age, gender, condition = '' }) {
     try {
@@ -12,15 +14,38 @@ export async function recommendSpecialty({ symptoms, age, gender, condition = ''
             return getFallbackSpecialty(symptoms);
         }
 
-        const model = genAI.getGenerativeModel({ model: 'gemini-1.5-flash' });
+        // Get available specialties from CSV
+        let availableSpecialties = [];
+        try {
+            availableSpecialties = await csvProcessorUltraStrict.getSpecialties();
+            console.log(`📋 Found ${availableSpecialties.length} specialties from CSV`);
+        } catch (error) {
+            console.error('❌ Error fetching specialties from CSV:', error);
+            // Use fallback if CSV fails
+            availableSpecialties = [
+                'FAMILY PRACTICE', 'INTERNAL MEDICINE', 'PEDIATRICS', 'CARDIOLOGY',
+                'DERMATOLOGY', 'ORTHOPEDIC SURGERY', 'NEUROLOGY', 'PSYCHIATRY',
+                'PULMONOLOGY', 'GASTROENTEROLOGY', 'ENDOCRINOLOGY', 'ONCOLOGY',
+                'UROLOGY', 'GYNECOLOGY', 'OPHTHALMOLOGY', 'OTOLARYNGOLOGY',
+                'EMERGENCY MEDICINE', 'RHEUMATOLOGY', 'NEPHROLOGY', 'ALLERGY/IMMUNOLOGY'
+            ];
+        }
 
-        const prompt = `You are a medical triage assistant. Based on the patient's symptoms, recommend the most appropriate medical specialty. 
+        // Limit to first 50 specialties for prompt length
+        const specialtyList = availableSpecialties.slice(0, 50).join(', ');
+
+        const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
+
+        const prompt = `You are a medical triage assistant. Based on the patient's symptoms, recommend the most appropriate medical specialty from our database.
         
 Patient Information:
 - Symptoms: ${symptoms}
 - Age: ${age || 'Not specified'}
 - Gender: ${gender || 'Not specified'}
 - Known Condition: ${condition || 'None'}
+
+AVAILABLE SPECIALTIES (from our database - MUST choose from this list):
+${specialtyList}
 
 Return a JSON response with exactly these fields (no extra text):
 {
@@ -30,7 +55,7 @@ Return a JSON response with exactly these fields (no extra text):
   "rationale": "Brief explanation of why this specialty is recommended"
 }
 
-Common specialties to consider: CARDIOLOGY, NEUROLOGY, GASTROENTEROLOGY, ORTHOPEDICS, DERMATOLOGY, PULMONOLOGY, RHEUMATOLOGY, ENDOCRINOLOGY, NEPHROLOGY, UROLOGY, FAMILY MEDICINE, INTERNAL MEDICINE, PEDIATRICS, PSYCHIATRY, EMERGENCY MEDICINE.
+IMPORTANT: The "recommendedSpecialty" MUST match exactly one of the specialties from the list above (case-insensitive match). If the exact specialty is not in the list, choose the closest match from the available specialties.
 
 Output ONLY valid JSON, no other text.`;
 

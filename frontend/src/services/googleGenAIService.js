@@ -1,15 +1,16 @@
 // googleGenAIService.js - Enhanced with latest Gemini 2.5 models and advanced features
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenerativeAI } from "@google/generative-ai";
 
 class GoogleAIService {
     constructor() {
         this.ai = null;
         this.isConfigured = false;
         this.availableModels = [
+            'gemini-2.5-flash',  // Latest Flash model
             'gemini-2.0-flash',
             'gemini-1.5-flash',
             'gemini-1.5-pro',
-            'gemini-2.0-pro'
+            'gemini-pro'
         ];
         this.currentModelIndex = 0;
         this.lastRequestTime = 0;
@@ -40,14 +41,19 @@ class GoogleAIService {
         console.log('🚀 Available Models:', this.availableModels);
 
         try {
-            this.ai = new GoogleGenAI({
-                apiKey: API_KEY,
-            });
+            this.ai = new GoogleGenerativeAI(API_KEY);
+
+            // Verify initialization
+            if (this.ai) {
+                console.log('🔍 GoogleGenerativeAI instance created successfully');
+            }
 
             this.isConfigured = true;
             console.log('✅ Enhanced Google GenAI SDK initialized successfully');
         } catch (error) {
             console.error('❌ Failed to initialize Google GenAI:', error);
+            this.isConfigured = false;
+            this.ai = null;
         }
 
         console.groupEnd();
@@ -251,22 +257,16 @@ Please provide a comprehensive clinical analysis following the specified structu
 
             console.log(`🚀 Sending request to ${modelName}...`);
 
-            const response = await this.ai.models.generateContent({
-                model: modelName,
-                contents: fullPrompt,
-                generationConfig: {
-                    temperature: 0.1,
-                    topK: 40,
-                    topP: 0.8,
-                    maxOutputTokens: 2048,
-                }
-            });
+            // Use same API as backend: getGenerativeModel() then generateContent()
+            const model = this.ai.getGenerativeModel({ model: modelName });
+            const result = await model.generateContent(fullPrompt);
+            const responseText = result.response.text();
 
             console.log(`✅ ${modelName} response received successfully`);
 
             return {
                 success: true,
-                response: response.text,
+                response: responseText,
                 fallback: false,
                 timestamp: new Date().toISOString(),
                 model: modelName,
@@ -276,6 +276,12 @@ Please provide a comprehensive clinical analysis following the specified structu
 
         } catch (error) {
             console.error('💥 Google GenAI error:', error);
+            console.error('Error details:', {
+                message: error.message,
+                model: modelName,
+                triedModels: triedModels,
+                availableModels: this.availableModels
+            });
 
             // Try next model if available
             try {
@@ -319,18 +325,14 @@ Please provide:
 Format with detailed explanations and clinical reasoning. Use medical evidence where available.
 `;
 
-            const response = await this.ai.models.generateContent({
-                model: modelName,
-                contents: prompt,
-                generationConfig: {
-                    temperature: 0.1,
-                    maxOutputTokens: 4096,
-                }
-            });
+            // Use same API as backend: getGenerativeModel() then generateContent()
+            const model = this.ai.getGenerativeModel({ model: modelName });
+            const result = await model.generateContent(prompt);
+            const responseText = result.response.text();
 
             return {
                 success: true,
-                response: response.text,
+                response: responseText,
                 model: modelName,
                 timestamp: new Date().toISOString(),
                 analysisType: 'advanced_medical_analysis'
@@ -449,22 +451,18 @@ Format with detailed explanations and clinical reasoning. Use medical evidence w
             const modelName = this.availableModels[this.currentModelIndex];
             console.log(`🔬 Testing model: ${modelName}`);
 
-            const response = await this.ai.models.generateContent({
-                model: modelName,
-                contents: "Medical system diagnostic check: Respond with 'Enhanced Medical AI System - Operational' and current capabilities summary.",
-                generationConfig: {
-                    temperature: 0.1,
-                    maxOutputTokens: 500,
-                }
-            });
+            // Use same API as backend: getGenerativeModel() then generateContent()
+            const model = this.ai.getGenerativeModel({ model: modelName });
+            const result = await model.generateContent("Medical system diagnostic check: Respond with 'Enhanced Medical AI System - Operational' and current capabilities summary.");
+            const responseText = result.response.text();
 
             console.log(`✅ ${modelName} SUCCESS!`);
-            console.log(`📝 Response: "${response.text}"`);
+            console.log(`📝 Response: "${responseText}"`);
             console.groupEnd();
 
             return {
                 success: true,
-                response: response.text,
+                response: responseText,
                 model: modelName,
                 step: 'google_genai_connection',
                 timestamp: new Date().toISOString()
@@ -513,18 +511,14 @@ Structure with:
 
 Use markdown formatting with clear headings. Include recent guidelines if available.`;
 
-            const response = await this.ai.models.generateContent({
-                model: modelName,
-                contents: prompt,
-                generationConfig: {
-                    temperature: 0.2,
-                    maxOutputTokens: 2048,
-                }
-            });
+            // Use same API as backend: getGenerativeModel() then generateContent()
+            const model = this.ai.getGenerativeModel({ model: modelName });
+            const result = await model.generateContent(prompt);
+            const responseText = result.response.text();
 
             return {
                 success: true,
-                response: response.text,
+                response: responseText,
                 fallback: false,
                 model: modelName,
                 topic: topic,
@@ -570,7 +564,7 @@ ${topic} represents an important medical condition that requires proper evaluati
                 return [];
             }
 
-            // Note: The @google/genai SDK doesn't have a direct listModels method
+            // Note: The @google/generative-ai SDK doesn't have a direct listModels method
             // We'll return our predefined available models
             console.log('🚀 Available Models in Service:', this.availableModels);
 
@@ -628,27 +622,41 @@ ${topic} represents an important medical condition that requires proper evaluati
             };
         }
 
+        // Validate that specialties are provided
+        if (!availableSpecialties || availableSpecialties.length === 0) {
+            console.error('❌ No available specialties provided to matchSymptomsToSpecialty');
+            return {
+                success: false,
+                error: 'No available specialties from database. Please ensure CSV data is loaded.',
+                fallback: true
+            };
+        }
+
         try {
             const modelName = this.availableModels[this.currentModelIndex];
             const { age, gender } = patientInfo;
-            const specialtyList = availableSpecialties.slice(0, 30).join(', ');
+            
+            // Use up to 50 specialties to ensure we include enough options
+            const specialtyList = availableSpecialties.slice(0, 50).join(', ');
+            
+            console.log(`🤖 Matching symptoms to specialty using ${availableSpecialties.length} available specialties from CSV`);
 
-            const prompt = `You are a medical AI assistant helping to match patient symptoms to the most appropriate medical specialty.
+            const prompt = `You are a medical AI assistant helping to match patient symptoms to the most appropriate medical specialty from our database.
 
 PATIENT SYMPTOMS: ${symptoms}
 ${age ? `PATIENT AGE: ${age}` : ''}
 ${gender ? `PATIENT GENDER: ${gender}` : ''}
 
-AVAILABLE SPECIALTIES (from our database):
+AVAILABLE SPECIALTIES (from our CSV database - you MUST choose from this list):
 ${specialtyList}
 
 INSTRUCTIONS:
 1. Analyze the patient's symptoms carefully
 2. Consider the patient's age if provided
 3. Identify the SINGLE MOST APPROPRIATE specialty from the list above
-4. Respond with ONLY the specialty name (exactly as it appears in the list, in ALL CAPS)
-5. If the exact specialty is not in the list, choose the closest match
-6. Do not include any explanation, just the specialty name
+4. Respond with ONLY the specialty name (exactly as it appears in the list above, matching the case)
+5. If the exact specialty is not in the list, choose the CLOSEST match from the available specialties
+6. Do NOT include any explanation, just the specialty name
 
 Example responses:
 - "CARDIOLOGY"
@@ -657,20 +665,14 @@ Example responses:
 
 Your response (specialty name only):`;
 
-            const response = await this.ai.models.generateContent({
-                model: modelName,
-                contents: prompt,
-                generationConfig: {
-                    temperature: 0.1,
-                    topK: 20,
-                    topP: 0.8,
-                    maxOutputTokens: 50, // Short response for just specialty name
-                }
-            });
+            // Use same API as backend: getGenerativeModel() then generateContent()
+            const model = this.ai.getGenerativeModel({ model: modelName });
+            const result = await model.generateContent(prompt);
+            const responseText = result.response.text();
 
             return {
                 success: true,
-                response: response.text,
+                response: responseText,
                 fallback: false,
                 model: modelName,
                 timestamp: new Date().toISOString()
@@ -718,18 +720,12 @@ Example responses: 150, 200, 275, 120
 
 Your response (number only):`;
 
-            const response = await this.ai.models.generateContent({
-                model: modelName,
-                contents: prompt,
-                generationConfig: {
-                    temperature: 0.3,
-                    topK: 20,
-                    topP: 0.8,
-                    maxOutputTokens: 10,
-                }
-            });
+            // Use same API as backend: getGenerativeModel() then generateContent()
+            const model = this.ai.getGenerativeModel({ model: modelName });
+            const result = await model.generateContent(prompt);
+            const responseText = result.response.text();
 
-            let fee = parseInt(response.text.trim().replace(/[^0-9]/g, ''));
+            let fee = parseInt(responseText.trim().replace(/[^0-9]/g, ''));
             
             // Validate and clamp the fee
             if (isNaN(fee) || fee < 50) fee = this.getFallbackFee(specialty);

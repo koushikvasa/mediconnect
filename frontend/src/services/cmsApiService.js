@@ -76,58 +76,132 @@ export class CMSApiService {
 
     getEnhancedFallbackWithRealNames(criteria, symptoms) {
         console.log('🔄 Using enhanced fallback with realistic data');
+        console.log('⚠️ WARNING: Backend returned no results. Using fallback doctors as last resort.');
 
-        const conditions = symptoms?.toLowerCase().includes('tooth')
-            ? ['Dental Pain', 'Toothache', 'Dental Emergencies']
-            : ['General Medical Conditions'];
+        const symptomsLower = (symptoms || '').toLowerCase();
+        const age = parseInt(criteria.age) || 0;
+        const isChild = age > 0 && age < 18;
+        const isAdult = age >= 18;
 
-        const fallbackProviders = [
-            {
+        // Determine appropriate doctors based on symptoms and age
+        let appropriateProviders = [];
+
+        // FOR CHEST PAIN / HEART ISSUES
+        if (symptomsLower.includes('chest') || symptomsLower.includes('heart') || symptomsLower.includes('cardiac')) {
+            if (isAdult) {
+                appropriateProviders.push({
+                    id: "fallback-cardio-001",
+                    name: "Dr. James Mitchell, MD",
+                    specialty: "Cardiology",
+                    subSpecialty: "Cardiovascular Disease",
+                    hospital: "Fairfax Heart Center",
+                    location: criteria.location || "Fairfax, VA",
+                    coordinates: { lat: 38.8462, lng: -77.3064 },
+                    rating: 4.7,
+                    experience: 15,
+                    consultationFee: 250,
+                    availability: "Within 2 days",
+                    conditions: ['Chest Pain', 'Cardiac Conditions', 'Heart Disease'],
+                    languages: ["English"],
+                    phone: "(703) 555-0100",
+                    address: "456 Heart Way, " + (criteria.location || "Fairfax, VA"),
+                    matchPercentage: 92,
+                    distance: { distance: 1.5, unit: 'km', text: '1.50 km' },
+                    travelTime: { minutes: 6, text: '6 min' },
+                    scoringFactors: [
+                        "Board Certified Cardiologist",
+                        "15 years of experience",
+                        "Specializes in cardiac conditions",
+                        "Emergency consultations available"
+                    ],
+                    isReal: false,
+                    source: "Enhanced Fallback - Cardiac",
+                    verificationStatus: "Fallback Provider"
+                });
+            }
+            
+            // Also add family practice for adults with chest pain (can be initial consultation)
+            if (isAdult) {
+                appropriateProviders.push({
+                    id: "fallback-fp-cardio-001",
+                    name: "Dr. Patricia Williams, MD",
+                    specialty: "Family Practice",
+                    subSpecialty: "Primary Care",
+                    hospital: "Fairfax Family Medical",
+                    location: criteria.location || "Fairfax, VA",
+                    coordinates: { lat: 38.8500, lng: -77.3100 },
+                    rating: 4.6,
+                    experience: 10,
+                    consultationFee: 180,
+                    availability: "Next day",
+                    conditions: ['Chest Pain Evaluation', 'Cardiac Screening'],
+                    languages: ["English", "Spanish"],
+                    phone: "(703) 555-0111",
+                    address: "789 Medical Drive, " + (criteria.location || "Fairfax, VA"),
+                    matchPercentage: 85,
+                    distance: { distance: 2.0, unit: 'km', text: '2.00 km' },
+                    travelTime: { minutes: 8, text: '8 min' },
+                    scoringFactors: [
+                        "Primary Care for cardiac evaluation",
+                        "Can refer to specialists if needed",
+                        "Same-day appointments available"
+                    ],
+                    isReal: false,
+                    source: "Enhanced Fallback - Family Practice",
+                    verificationStatus: "Fallback Provider"
+                });
+            }
+        }
+        // FOR DENTAL ISSUES
+        else if (symptomsLower.includes('tooth') || symptomsLower.includes('dental') || symptomsLower.includes('gum')) {
+            appropriateProviders.push({
                 id: "fallback-dentist-001",
                 name: "Dr. Sarah Chen, DDS",
                 specialty: "Dentistry",
                 subSpecialty: "General Dentistry",
                 hospital: "Fairfax Dental Care",
-                location: "Fairfax, VA",
+                location: criteria.location || "Fairfax, VA",
                 coordinates: { lat: 38.8512, lng: -77.3001 },
                 rating: 4.9,
                 experience: 8,
                 consultationFee: 120,
                 availability: "Same day available",
-                conditions: conditions,
+                conditions: ['Dental Pain', 'Toothache', 'Dental Emergencies'],
                 languages: ["English", "Mandarin"],
                 phone: "(703) 555-0678",
-                address: "789 Smile Avenue, Fairfax, VA 22030",
-                matchPercentage: symptoms?.toLowerCase().includes('tooth') ? 95 : 70,
+                address: "789 Smile Avenue, " + (criteria.location || "Fairfax, VA 22030"),
+                matchPercentage: 95,
                 distance: { distance: 0.8, unit: 'km', text: '0.80 km' },
                 travelTime: { minutes: 3, text: '3 min' },
                 scoringFactors: [
                     "Specializes in dental emergencies",
-                    "Pediatric dentistry experience",
                     "Same-day appointments",
-                    "Accepts pediatric patients"
+                    "Accepts all ages"
                 ],
                 isReal: false,
-                source: "Enhanced Fallback",
-                verificationStatus: "Verified"
-            },
-            {
+                source: "Enhanced Fallback - Dental",
+                verificationStatus: "Fallback Provider"
+            });
+        }
+        // FOR PEDIATRIC PATIENTS (under 18)
+        else if (isChild) {
+            appropriateProviders.push({
                 id: "fallback-pediatric-001",
                 name: "Dr. Michael Rodriguez, MD",
                 specialty: "Pediatrics",
                 subSpecialty: "Child Health",
                 hospital: "Fairfax Children's Clinic",
-                location: "Fairfax, VA",
+                location: criteria.location || "Fairfax, VA",
                 coordinates: { lat: 38.8462, lng: -77.3064 },
                 rating: 4.8,
                 experience: 12,
                 consultationFee: 145,
                 availability: "Next day",
-                conditions: conditions,
+                conditions: ['Pediatric Care', 'General Medical Conditions'],
                 languages: ["English", "Spanish"],
                 phone: "(703) 555-0123",
-                address: "123 Medical Drive, Fairfax, VA 22030",
-                matchPercentage: 85,
+                address: "123 Medical Drive, " + (criteria.location || "Fairfax, VA 22030"),
+                matchPercentage: 90,
                 distance: { distance: 1.2, unit: 'km', text: '1.20 km' },
                 travelTime: { minutes: 5, text: '5 min' },
                 scoringFactors: [
@@ -137,20 +211,58 @@ export class CMSApiService {
                     "Same-day appointments available"
                 ],
                 isReal: false,
-                source: "Enhanced Fallback",
-                verificationStatus: "Verified"
-            }
-        ];
+                source: "Enhanced Fallback - Pediatric",
+                verificationStatus: "Fallback Provider"
+            });
+        }
+        // DEFAULT FOR ADULTS - Family Practice or Internal Medicine
+        else if (isAdult) {
+            appropriateProviders.push({
+                id: "fallback-fp-adult-001",
+                name: "Dr. Robert Johnson, MD",
+                specialty: "Internal Medicine",
+                subSpecialty: "Primary Care",
+                hospital: "Fairfax Medical Center",
+                location: criteria.location || "Fairfax, VA",
+                coordinates: { lat: 38.8480, lng: -77.3050 },
+                rating: 4.6,
+                experience: 14,
+                consultationFee: 175,
+                availability: "Within 2 days",
+                conditions: ['General Medical Conditions', 'Adult Medicine'],
+                languages: ["English"],
+                phone: "(703) 555-0145",
+                address: "321 Health Boulevard, " + (criteria.location || "Fairfax, VA"),
+                matchPercentage: 75,
+                distance: { distance: 1.8, unit: 'km', text: '1.80 km' },
+                travelTime: { minutes: 7, text: '7 min' },
+                scoringFactors: [
+                    "Board Certified Internist",
+                    "14 years of experience",
+                    "Primary care for adults",
+                    "Accepts new patients"
+                ],
+                isReal: false,
+                source: "Enhanced Fallback - Internal Medicine",
+                verificationStatus: "Fallback Provider"
+            });
+        }
+
+        // If no appropriate providers found, return empty array (don't show wrong doctors)
+        if (appropriateProviders.length === 0) {
+            console.warn('⚠️ No appropriate fallback providers for:', { symptoms, age, criteria });
+            return [];
+        }
 
         // Filter by location if specified
         if (criteria.location) {
             const locationLower = criteria.location.toLowerCase();
-            return fallbackProviders.filter(provider =>
+            return appropriateProviders.filter(provider =>
                 provider.location.toLowerCase().includes(locationLower)
             );
         }
 
-        return fallbackProviders;
+        return appropriateProviders;
     }
     async testBackendConnection() {
         try {

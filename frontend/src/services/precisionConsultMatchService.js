@@ -11,17 +11,24 @@ export const matchSymptomsToSpecialty = async (symptoms, patientInfo = {}) => {
     try {
         console.log('🤖 Using Gemini AI to match symptoms to specialty...', { symptoms, patientInfo });
 
-        // First, get available specialties from the backend
+        // First, get available specialties from the backend CSV
         let availableSpecialties = [];
         try {
             const response = await fetch('/api/doctors/specialties');
             if (response.ok) {
                 const data = await response.json();
                 availableSpecialties = data.specialties || [];
-                console.log('📋 Available specialties:', availableSpecialties.slice(0, 20));
+                console.log(`📋 Fetched ${availableSpecialties.length} specialties from CSV:`, availableSpecialties.slice(0, 20));
+            } else {
+                console.warn('⚠️ Backend specialties endpoint returned non-OK status:', response.status);
             }
         } catch (error) {
-            console.warn('Could not fetch specialties from backend, using common specialties');
+            console.error('❌ Error fetching specialties from CSV:', error);
+        }
+
+        // If no specialties from CSV, use fallback common specialties
+        if (availableSpecialties.length === 0) {
+            console.warn('⚠️ No specialties from CSV, using fallback common specialties');
             availableSpecialties = [
                 'FAMILY PRACTICE', 'INTERNAL MEDICINE', 'PEDIATRICS', 'CARDIOLOGY',
                 'DERMATOLOGY', 'ORTHOPEDIC SURGERY', 'NEUROLOGY', 'PSYCHIATRY',
@@ -31,7 +38,14 @@ export const matchSymptomsToSpecialty = async (symptoms, patientInfo = {}) => {
             ];
         }
 
-        // Use Gemini AI to get specialty recommendation
+        // Ensure we have specialties before calling AI
+        if (availableSpecialties.length === 0) {
+            throw new Error('No specialties available from database');
+        }
+
+        console.log(`✅ Using ${availableSpecialties.length} specialties for AI recommendation`);
+
+        // Use Gemini AI to get specialty recommendation with CSV specialties
         const aiResponse = await geminiMatchSpecialty(symptoms, availableSpecialties, patientInfo);
         
         if (!aiResponse.success) {

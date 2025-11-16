@@ -260,9 +260,10 @@ class FreeMapsService {
                 !isNaN(provider.coordinates.lat) &&
                 !isNaN(provider.coordinates.lng)) {
                 
-                // Round coordinates to group nearby providers
-                const latKey = Math.round(provider.coordinates.lat * 1000) / 1000;
-                const lngKey = Math.round(provider.coordinates.lng * 1000) / 1000;
+                // Round coordinates to higher precision (0.0001 = ~11m) to only group truly nearby providers
+                // This ensures doctors at different addresses aren't incorrectly grouped
+                const latKey = Math.round(provider.coordinates.lat * 10000) / 10000;
+                const lngKey = Math.round(provider.coordinates.lng * 10000) / 10000;
                 const locationKey = `${latKey},${lngKey}`;
                 
                 if (!locationGroups.has(locationKey)) {
@@ -272,18 +273,23 @@ class FreeMapsService {
             }
         });
 
-        // Create markers, adjusting positions for providers at same location
+        // Create markers - use exact coordinates from geocoding
+        // No circular spreading - each provider should have unique address coordinates
         locationGroups.forEach((group, locationKey) => {
             group.forEach(({ provider, index }, groupIndex) => {
+                // Use exact coordinates - no circular spreading
+                // If providers share coordinates, they're likely at the same facility
+                // which is valid and should be shown that way
                 let finalLat = provider.coordinates.lat;
                 let finalLng = provider.coordinates.lng;
                 
-                // If multiple providers at same location, spread them in a small circle
+                // Only add tiny offset (10m) if multiple providers share EXACT same coordinates
+                // This is different from circular spreading - just prevents marker overlap
                 if (group.length > 1) {
-                    const angle = (groupIndex * (2 * Math.PI / group.length));
-                    const radius = 0.003; // ~300m spread
-                    finalLat = provider.coordinates.lat + (Math.cos(angle) * radius);
-                    finalLng = provider.coordinates.lng + (Math.sin(angle) * radius);
+                    // Very small random offset within ~10m to prevent exact overlap
+                    const tinyOffset = 0.00009 * (groupIndex + 1); // ~10m per provider
+                    finalLat = provider.coordinates.lat + (Math.random() * tinyOffset - tinyOffset/2);
+                    finalLng = provider.coordinates.lng + (Math.random() * tinyOffset - tinyOffset/2);
                 }
                 
                 // Use a distinct icon color for healthcare providers with number

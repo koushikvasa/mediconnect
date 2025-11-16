@@ -17,7 +17,7 @@
     "dev:with-backend": "concurrently \"npm run backend\" \"npm run dev\""
   },
   "dependencies": {
-    "@google/genai": "^1.25.0",
+    "@google/generative-ai": "^0.24.1",
     "@supabase/supabase-js": "^2.38.0",
     "buffer": "^6.0.3",
     "cors": "^2.8.5",

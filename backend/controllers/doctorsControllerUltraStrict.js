@@ -1,4 +1,6 @@
 import { csvProcessorUltraStrict } from '../services/csvProcessorUltraStrict.js';
+import { recommendSpecialty } from '../services/specialtyRecommender.js';
+import { calculateMatchPercentageWithAI } from '../services/matchPercentageCalculator.js';
 
 export const searchDoctors = async (req, res) => {
     try {
@@ -6,16 +8,41 @@ export const searchDoctors = async (req, res) => {
 
         console.log('🚨 ULTRA-STRICT CONTROLLER: Search request:', { location, symptoms, age });
 
+        let finalSpecialty = specialty;
+
+        // If symptoms provided but no specialty, use Gemini AI to recommend specialty
+        if (!finalSpecialty && symptoms && symptoms.trim()) {
+            console.log('🤖 No specialty provided, using Gemini AI to recommend based on symptoms...');
+            try {
+                const recommendation = await recommendSpecialty({
+                    symptoms,
+                    age: age || null,
+                    gender: null,
+                    condition: ''
+                });
+                
+                if (recommendation.success && recommendation.recommendedSpecialty) {
+                    finalSpecialty = recommendation.recommendedSpecialty;
+                    console.log(`✅ Gemini AI recommended specialty: ${finalSpecialty}`);
+                } else {
+                    console.warn('⚠️ Gemini AI recommendation failed, will filter by location only');
+                }
+            } catch (error) {
+                console.error('❌ Error getting Gemini AI specialty recommendation:', error);
+                // Continue without specialty filtering
+            }
+        }
+
         const criteria = {
             location: location || '',
-            specialty: specialty || '',
+            specialty: finalSpecialty || '', // Use Gemini-recommended specialty
             symptoms: symptoms || '',
             insurance: insurance || '',
             age: age || '',
             limit: parseInt(limit) || 20
         };
 
-        // Use the ULTRA-STRICT processor
+        // Use the ULTRA-STRICT processor (will filter by specialty if provided)
         let doctors = await csvProcessorUltraStrict.searchDoctors(criteria);
 
         console.log(`✅ ULTRA-STRICT CONTROLLER: ${doctors.length} doctors found`);
@@ -33,10 +60,24 @@ export const searchDoctors = async (req, res) => {
             });
         }
 
-        // Create enhanced doctor objects
-        const enhancedDoctors = doctors.map((doctor, index) => {
+        // Create enhanced doctor objects with real geocoding
+        const enhancedDoctors = await Promise.all(doctors.map(async (doctor, index) => {
             const conditions = getConditions(criteria.symptoms);
             const subSpecialty = getSubSpecialty(doctor.primary_specialty, criteria.symptoms, criteria.age);
+
+            // Get real coordinates using geocoding - this maps to the actual address from CSV
+            // Coordinates are validated to match the doctor's actual city/state from CSV
+            const coordinates = await getCoordinates(doctor);
+            
+            // Calculate match percentage using Gemini AI
+            const matchPercentage = await calculateMatchPercentageWithAI(
+                doctor.primary_specialty,
+                criteria.symptoms,
+                criteria.age
+            );
+            
+            // Log to verify coordinates match the doctor's address
+            console.log(`📍 Doctor ${index + 1}: ${doctor.first_name} ${doctor.last_name} - ${doctor.address_line_1}, ${doctor.city}, ${doctor.state} -> [${coordinates.lat}, ${coordinates.lng}] (Match: ${matchPercentage}%)`);
 
             return {
                 id: doctor.uniqueKey,
@@ -45,8 +86,8 @@ export const searchDoctors = async (req, res) => {
                 subSpecialty: subSpecialty,
                 hospital: doctor.facility_name || `${doctor.city} Medical Center`,
                 location: `${doctor.city}, ${doctor.state}`,
-                coordinates: getCoordinates(doctor.city, doctor.state, index),
-                rating: 4.0 + (Math.random() * 0.8),
+                coordinates: coordinates, // Validated coordinates matching doctor's city/state from CSV
+                rating: parseFloat((4.0 + (Math.random() * 0.8)).toFixed(1)),
                 experience: calculateExperience(doctor.graduation_year),
                 consultationFee: 0, // Will be predicted by Gemini AI in frontend
                 availability: getRandomAvailability(),
@@ -54,7 +95,8 @@ export const searchDoctors = async (req, res) => {
                 languages: ["English"],
                 phone: doctor.telephone || generatePhoneNumber(),
                 address: `${doctor.address_line_1 || ''} ${doctor.city}, ${doctor.state} ${doctor.zip_code}`.trim(),
-                matchPercentage: calculateMatchPercentage(doctor.primary_specialty, criteria.symptoms, criteria, criteria.age),
+                addressGenerated: doctor.address_generated || false, // Flag to mark AI-generated addresses
+                matchPercentage: matchPercentage, // Calculated by Gemini AI based on specialty and symptoms
                 distance: {
                     distance: (1 + Math.random() * 10).toFixed(2),
                     unit: 'km',
@@ -72,7 +114,7 @@ export const searchDoctors = async (req, res) => {
                 medicareParticipating: true,
                 nationalProviderIdentifier: doctor.npi
             };
-        });
+        }));
 
         res.json({
             success: true,
@@ -96,11 +138,57 @@ export const searchDoctors = async (req, res) => {
 
 // Helper functions
 function getSubSpecialty(specialty, symptoms, age) {
-    if (!symptoms) return 'General Practice';
+    if (!symptoms && !specialty) return 'General Practice';
 
-    const symptomsLower = symptoms.toLowerCase();
+    const symptomsLower = (symptoms || '').toLowerCase();
     const ageNum = parseInt(age) || 0;
+    const specialtyUpper = (specialty || '').toUpperCase();
 
+    // Return specialty-based subspecialty if available
+    if (specialtyUpper.includes('CARDIOLOGY')) {
+        return 'Cardiovascular Medicine';
+    }
+    if (specialtyUpper.includes('DERMATOLOGY')) {
+        return 'Skin & Dermatology';
+    }
+    if (specialtyUpper.includes('ORTHOPEDIC')) {
+        return 'Orthopedic Surgery';
+    }
+    if (specialtyUpper.includes('PEDIATRICS')) {
+        return 'Pediatric Care';
+    }
+    if (specialtyUpper.includes('NEUROLOGY')) {
+        return 'Neurological Disorders';
+    }
+    if (specialtyUpper.includes('PSYCHIATRY')) {
+        return 'Mental Health';
+    }
+    if (specialtyUpper.includes('PULMONOLOGY')) {
+        return 'Respiratory Medicine';
+    }
+    if (specialtyUpper.includes('GASTROENTEROLOGY')) {
+        return 'Digestive Health';
+    }
+    if (specialtyUpper.includes('ENDOCRINOLOGY')) {
+        return 'Hormone & Metabolic Disorders';
+    }
+    if (specialtyUpper.includes('ONCOLOGY')) {
+        return 'Cancer Care';
+    }
+    if (specialtyUpper.includes('UROLOGY')) {
+        return 'Urological Care';
+    }
+    if (specialtyUpper.includes('GYNECOLOGY')) {
+        return 'Women\'s Health';
+    }
+    if (specialtyUpper.includes('OPHTHALMOLOGY')) {
+        return 'Eye Care';
+    }
+    if (specialtyUpper.includes('OTOLARYNGOLOGY') || specialtyUpper.includes('ENT')) {
+        return 'ENT (Ear, Nose, Throat)';
+    }
+
+    // Symptom-based subspecialty
     if (symptomsLower.includes('throat') || symptomsLower.includes('ear') || symptomsLower.includes('nose')) {
         return 'ENT (Ear, Nose, Throat)';
     }
@@ -131,24 +219,165 @@ function getConditions(symptoms) {
 }
 
 function calculateMatchPercentage(specialty, symptoms, criteria, age) {
+    // Default score - all doctors passed ultra-strict filtering, so they're highly relevant
     let score = 85;
+    
     const symptomsLower = (symptoms || '').toLowerCase();
     const specialtyUpper = (specialty || '').toUpperCase();
     const ageNum = parseInt(age) || 0;
 
-    // All doctors passed ultra-strict filtering, so they're highly relevant
+    // Specialty-specific bonuses
+    if (specialtyUpper && specialtyUpper.length > 0) {
+        score += 5; // Bonus for having a specialty match
+    }
+
+    // Age and symptom-specific matching
     if (symptomsLower.includes('throat') && ageNum < 18) {
         if (specialtyUpper.includes('PEDIATRICS')) score += 10;
         if (specialtyUpper.includes('FAMILY PRACTICE')) score += 8;
     }
+    
+    if (symptomsLower.includes('chest') || symptomsLower.includes('heart')) {
+        if (specialtyUpper.includes('CARDIOLOGY')) score += 10;
+    }
+    
+    if (symptomsLower.includes('skin') || symptomsLower.includes('rash')) {
+        if (specialtyUpper.includes('DERMATOLOGY')) score += 10;
+    }
+    
+    if (symptomsLower.includes('bone') || symptomsLower.includes('joint') || symptomsLower.includes('fracture')) {
+        if (specialtyUpper.includes('ORTHOPEDIC')) score += 10;
+    }
 
-    return Math.min(98, Math.max(80, score));
+    // Ensure we always return a valid number between 80-98
+    const result = Math.min(98, Math.max(80, score));
+    return Math.round(result); // Return integer percentage
 }
 
-function getCoordinates(city, state, index = 0) {
-    // Expanded coordinate database for common US cities
+// Geocoding cache to avoid repeated API calls
+const geocodingCache = new Map();
+let lastGeocodeTime = 0;
+const GEOCODE_RATE_LIMIT_MS = 1100; // 1.1 seconds between requests (OSM limit is 1/sec)
+
+// Geocode location using OpenStreetMap Nominatim API
+async function geocodeLocation(address, city, state, zipCode) {
+    // Create cache key - use full address if available for unique geocoding
+    // This ensures each doctor with a different address gets unique coordinates
+    const hasAddress = address && address.trim();
+    const cacheKey = hasAddress 
+        ? `${address.trim().toUpperCase()}, ${city.toUpperCase()}, ${state.toUpperCase()}` 
+        : `${city.toUpperCase()}, ${state.toUpperCase()}`;
+    
+    // Check cache first
+    if (geocodingCache.has(cacheKey)) {
+        return geocodingCache.get(cacheKey);
+    }
+
+    // Rate limiting - respect OpenStreetMap's 1 request per second limit
+    const now = Date.now();
+    const timeSinceLastRequest = now - lastGeocodeTime;
+    if (timeSinceLastRequest < GEOCODE_RATE_LIMIT_MS) {
+        await new Promise(resolve => setTimeout(resolve, GEOCODE_RATE_LIMIT_MS - timeSinceLastRequest));
+    }
+    lastGeocodeTime = Date.now();
+
+    try {
+        // Try full address first if available
+        let query = hasAddress 
+            ? `${address}, ${city}, ${state} ${zipCode || ''}`.trim()
+            : `${city}, ${state}`;
+        
+        console.log(`🗺️ Geocoding: ${query}`);
+        
+        const response = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`,
+            {
+                headers: {
+                    'User-Agent': 'MediConnect-Backend/1.0',
+                    'Accept-Language': 'en'
+                }
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error(`Geocoding failed: ${response.status}`);
+        }
+
+        const data = await response.json();
+
+        if (data && data.length > 0) {
+            const coords = {
+                lat: parseFloat(data[0].lat),
+                lng: parseFloat(data[0].lon)
+            };
+            
+            // Cache the result
+            geocodingCache.set(cacheKey, coords);
+            console.log(`✅ Geocoded ${query}: [${coords.lat}, ${coords.lng}]`);
+            return coords;
+        } else {
+            // Fallback to city+state only if full address didn't work
+            if (hasAddress) {
+                const cityStateKey = `${city.toUpperCase()}, ${state.toUpperCase()}`;
+                // Check if we already have city-level cache
+                if (geocodingCache.has(cityStateKey)) {
+                    return geocodingCache.get(cityStateKey);
+                }
+                
+                const cityStateQuery = `${city}, ${state}`;
+                const fallbackResponse = await fetch(
+                    `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(cityStateQuery)}&limit=1`,
+                    {
+                        headers: {
+                            'User-Agent': 'MediConnect-Backend/1.0',
+                            'Accept-Language': 'en'
+                        }
+                    }
+                );
+                
+                if (fallbackResponse.ok) {
+                    const fallbackData = await fallbackResponse.json();
+                    if (fallbackData && fallbackData.length > 0) {
+                        const coords = {
+                            lat: parseFloat(fallbackData[0].lat),
+                            lng: parseFloat(fallbackData[0].lon)
+                        };
+                        // Cache both the full address (failed) and city-level results
+                        geocodingCache.set(cacheKey, coords);
+                        geocodingCache.set(cityStateKey, coords);
+                        return coords;
+                    }
+                }
+            }
+            
+            throw new Error('Location not found');
+        }
+    } catch (error) {
+        console.warn(`⚠️ Geocoding error for ${city}, ${state}: ${error.message}`);
+        
+        // Fallback to hardcoded coordinates for common cities
+        const fallbackCoords = await getFallbackCoordinates(city, state);
+        const cityStateKey = `${city.toUpperCase()}, ${state.toUpperCase()}`;
+        geocodingCache.set(cacheKey, fallbackCoords);
+        geocodingCache.set(cityStateKey, fallbackCoords); // Also cache city-level
+        return fallbackCoords;
+    }
+}
+
+// Fallback coordinates for common cities (used when geocoding fails)
+async function getFallbackCoordinates(city, state) {
+    // Normalize city name for lookup (handle variations)
+    const normalizeCityForLookup = (cityName) => {
+        return cityName
+            .toUpperCase()
+            .replace(/\s+/g, ' ')
+            .trim();
+    };
+    
+    const normalizedCity = normalizeCityForLookup(city);
+    const stateUpper = (state || '').toUpperCase().trim();
+    
     const coordinates = {
-        // Virginia
         'FAIRFAX, VA': { lat: 38.8462, lng: -77.3064 },
         'ARLINGTON, VA': { lat: 38.8816, lng: -77.0910 },
         'ALEXANDRIA, VA': { lat: 38.8048, lng: -77.0469 },
@@ -168,89 +397,191 @@ function getCoordinates(city, state, index = 0) {
         'NORFOLK, VA': { lat: 36.8468, lng: -76.2852 },
         'VIRGINIA BEACH, VA': { lat: 36.8529, lng: -75.9780 },
         'CHARLOTTESVILLE, VA': { lat: 38.0293, lng: -78.4767 },
-        // California
         'LOS ANGELES, CA': { lat: 34.0522, lng: -118.2437 },
         'SAN FRANCISCO, CA': { lat: 37.7749, lng: -122.4194 },
         'SAN DIEGO, CA': { lat: 32.7157, lng: -117.1611 },
         'SACRAMENTO, CA': { lat: 38.5816, lng: -121.4944 },
         'SAN JOSE, CA': { lat: 37.3382, lng: -121.8863 },
         'OAKLAND, CA': { lat: 37.8044, lng: -122.2712 },
-        // New York
         'NEW YORK, NY': { lat: 40.7128, lng: -74.0060 },
         'BUFFALO, NY': { lat: 42.8864, lng: -78.8784 },
         'ROCHESTER, NY': { lat: 43.1566, lng: -77.6088 },
         'ALBANY, NY': { lat: 42.6526, lng: -73.7562 },
-        // Texas
         'HOUSTON, TX': { lat: 29.7604, lng: -95.3698 },
         'DALLAS, TX': { lat: 32.7767, lng: -96.7970 },
         'AUSTIN, TX': { lat: 30.2672, lng: -97.7431 },
         'SAN ANTONIO, TX': { lat: 29.4241, lng: -98.4936 },
-        // Florida
         'MIAMI, FL': { lat: 25.7617, lng: -80.1918 },
         'ORLANDO, FL': { lat: 28.5383, lng: -81.3792 },
         'TAMPA, FL': { lat: 27.9506, lng: -82.4572 },
         'JACKSONVILLE, FL': { lat: 30.3322, lng: -81.6557 },
-        // Illinois
         'CHICAGO, IL': { lat: 41.8781, lng: -87.6298 },
         'SPRINGFIELD, IL': { lat: 39.7817, lng: -89.6501 },
-        // Pennsylvania
         'PHILADELPHIA, PA': { lat: 39.9526, lng: -75.1652 },
         'PITTSBURGH, PA': { lat: 40.4406, lng: -79.9959 },
-        // Maryland
         'BALTIMORE, MD': { lat: 39.2904, lng: -76.6122 },
         'ROCKVILLE, MD': { lat: 39.0840, lng: -77.1528 },
         'BETHESDA, MD': { lat: 38.9847, lng: -77.0947 },
         'SILVER SPRING, MD': { lat: 38.9907, lng: -77.0261 },
-        // Washington DC
         'WASHINGTON, DC': { lat: 38.9072, lng: -77.0369 },
-        // Massachusetts
         'BOSTON, MA': { lat: 42.3601, lng: -71.0589 },
         'CAMBRIDGE, MA': { lat: 42.3736, lng: -71.1097 },
-        // Other common cities
         'ATLANTA, GA': { lat: 33.7490, lng: -84.3880 },
         'SEATTLE, WA': { lat: 47.6062, lng: -122.3321 },
         'DENVER, CO': { lat: 39.7392, lng: -104.9903 },
         'PHOENIX, AZ': { lat: 33.4484, lng: -112.0740 },
         'DETROIT, MI': { lat: 42.3314, lng: -83.0458 },
         'MINNEAPOLIS, MN': { lat: 44.9778, lng: -93.2650 },
-        'PORTLAND, OR': { lat: 45.5152, lng: -122.6784 }
+        'PORTLAND, OR': { lat: 45.5152, lng: -122.6784 },
+        // Add city-only entries for common cities (without state requirement)
+        'NEW YORK': { lat: 40.7128, lng: -74.0060 },
+        'ARLINGTON': { lat: 38.8816, lng: -77.0910 }, // Default to VA Arlington
+        'FAIRFAX': { lat: 38.8462, lng: -77.3064 },
+        'ALEXANDRIA': { lat: 38.8048, lng: -77.0469 },
+        'BOSTON': { lat: 42.3601, lng: -71.0589 },
+        'CHICAGO': { lat: 41.8781, lng: -87.6298 }
     };
 
-    // Try exact match first
-    const key = `${city.toUpperCase()}, ${state.toUpperCase()}`;
-    let baseCoords = coordinates[key];
-    
-    // If not found, try city only (for common cities)
-    if (!baseCoords) {
-        const cityOnlyKey = city.toUpperCase();
-        // Only use city-only lookup for very common cities
-        const cityOnlyCoords = {
-            'FAIRFAX': { lat: 38.8462, lng: -77.3064 },
-            'ARLINGTON': { lat: 38.8816, lng: -77.0910 },
-            'ALEXANDRIA': { lat: 38.8048, lng: -77.0469 },
-            'RICHMOND': { lat: 37.5407, lng: -77.4360 }
-        };
-        baseCoords = cityOnlyCoords[cityOnlyKey];
+    // Try exact match first: "City, State"
+    const keyWithState = stateUpper ? `${normalizedCity}, ${stateUpper}` : null;
+    if (keyWithState && coordinates[keyWithState]) {
+        return coordinates[keyWithState];
     }
     
-    // Default fallback (Fairfax, VA area)
-    if (!baseCoords) {
-        console.warn(`⚠️ Coordinates not found for ${city}, ${state}, using default`);
-        baseCoords = { lat: 38.8462, lng: -77.3064 };
+    // Try city-only match (for cases like "New York" without state)
+    // But only if state matches or no state provided
+    if (coordinates[normalizedCity]) {
+        // If state is provided, validate it makes sense
+        // For example, "Arlington" could be VA, TX, or MA - use state to disambiguate
+        if (stateUpper === 'VA' && normalizedCity === 'ARLINGTON') {
+            return coordinates['ARLINGTON, VA'];
+        }
+        if (stateUpper === 'NY' && normalizedCity === 'NEW YORK') {
+            return coordinates['NEW YORK, NY'];
+        }
+        // If no state or state matches, use city-only coordinate
+        if (!stateUpper || (stateUpper === 'VA' && (normalizedCity.includes('ARLINGTON') || normalizedCity.includes('FAIRFAX') || normalizedCity.includes('ALEXANDRIA')))) {
+            return coordinates[normalizedCity];
+        }
     }
     
-    // Create a spiral pattern to spread out markers when multiple doctors are in same location
-    // This ensures all markers are visible even when doctors share the same city
-    const angle = (index * 0.8); // Angle in radians
-    const radius = 0.008 + (index * 0.002); // Increasing radius for each marker (up to ~2km spread)
+    // Otherwise, try to geocode the city+state dynamically
+    // Don't fallback to Fairfax - try to geocode the actual location
+    console.warn(`⚠️ City ${city}, ${state} not in hardcoded list, attempting geocoding...`);
     
-    const offsetLat = Math.cos(angle) * radius;
-    const offsetLng = Math.sin(angle) * radius;
+    // Try a simple geocoding request for city+state
+    try {
+        const geocodeQuery = stateUpper ? `${city}, ${stateUpper}` : city;
+        const response = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(geocodeQuery)}&limit=1`,
+            {
+                headers: {
+                    'User-Agent': 'MediConnect-Backend/1.0',
+                    'Accept-Language': 'en'
+                }
+            }
+        );
+        
+        if (response.ok) {
+            const data = await response.json();
+            if (data && data.length > 0) {
+                const coords = {
+                    lat: parseFloat(data[0].lat),
+                    lng: parseFloat(data[0].lon)
+                };
+                console.log(`✅ Geocoded fallback ${geocodeQuery}: [${coords.lat}, ${coords.lng}]`);
+                // Cache it for future use
+                const cacheKey = stateUpper ? `${normalizedCity}, ${stateUpper}` : normalizedCity;
+                coordinates[cacheKey] = coords;
+                return coords;
+            }
+        }
+    } catch (error) {
+        console.error(`❌ Geocoding fallback failed for ${city}, ${state}:`, error);
+    }
     
-    return {
-        lat: baseCoords.lat + offsetLat,
-        lng: baseCoords.lng + offsetLng
+    // Last resort: Use New York as default (more central/common than Fairfax)
+    console.warn(`⚠️ Using New York as final fallback for ${city}, ${state}`);
+    return { lat: 40.7128, lng: -74.0060 }; // Default to New York, NY instead of Fairfax
+}
+
+// Get coordinates for a doctor - uses real geocoding with validation
+async function getCoordinates(doctor) {
+    const { address_line_1, city, state, zip_code } = doctor;
+    
+    try {
+        // Geocode the actual address - each unique address will get unique coordinates
+        let coords = await geocodeLocation(address_line_1, city, state, zip_code);
+        
+        // Validate coordinates match the doctor's actual city/state from CSV
+        // This ensures Arlington doctors don't get Fairfax coordinates and vice versa
+        const validatedCoords = await validateCoordinates(coords, city, state);
+        
+        // Return validated coordinates - each doctor will have coordinates matching their city
+        return validatedCoords;
+    } catch (error) {
+        console.error(`Error getting coordinates for ${city}, ${state}:`, error);
+        // Use fallback but validate it matches the city
+        const fallback = await getFallbackCoordinates(city, state);
+        return await validateCoordinates(fallback, city, state);
+    }
+}
+
+// Validate that coordinates match the doctor's actual city/state from CSV
+async function validateCoordinates(coords, doctorCity, doctorState) {
+    const cityUpper = (doctorCity || '').toUpperCase().trim();
+    const stateUpper = (doctorState || '').toUpperCase().trim();
+    
+    // Known city coordinates from CSV
+    const cityCoordinates = {
+        'FAIRFAX': { lat: 38.8462, lng: -77.3064 },
+        'ARLINGTON': { lat: 38.8816, lng: -77.0910 },
+        'ALEXANDRIA': { lat: 38.8048, lng: -77.0469 },
+        'RICHMOND': { lat: 37.5407, lng: -77.4360 },
+        'VIENNA': { lat: 38.9012, lng: -77.2653 },
+        'FALLS CHURCH': { lat: 38.8823, lng: -77.1711 },
+        'RESTON': { lat: 38.9586, lng: -77.3570 },
+        'HERNDON': { lat: 38.9696, lng: -77.3861 },
+        'MCLEAN': { lat: 38.9343, lng: -77.1775 },
+        'ANNANDALE': { lat: 38.8304, lng: -77.1964 },
+        'CHANTILLY': { lat: 38.8943, lng: -77.4311 },
+        'SPRINGFIELD': { lat: 38.7893, lng: -77.1872 },
+        'WOODBRIDGE': { lat: 38.6582, lng: -77.2497 },
+        'MANASSAS': { lat: 38.7509, lng: -77.4753 }
     };
+    
+    // Check if doctor's city is in our known list
+    for (const [knownCity, expectedCoords] of Object.entries(cityCoordinates)) {
+        if (cityUpper.includes(knownCity)) {
+            // Calculate distance between geocoded coordinates and expected city coordinates
+            const distance = calculateDistance(coords.lat, coords.lng, expectedCoords.lat, expectedCoords.lng);
+            
+            // If coordinates are more than 20km away from expected city center, they're likely wrong
+            if (distance > 20) {
+                console.warn(`⚠️ Doctor in ${doctorCity}, ${doctorState} got coordinates ${distance.toFixed(2)}km away from city center. Using city center coordinates.`);
+                return expectedCoords;
+            }
+            
+            // Coordinates are within reasonable distance of the city - they're valid
+            return coords;
+        }
+    }
+    
+    // City not in known list - coordinates are probably fine, return as-is
+    return coords;
+}
+
+// Calculate distance between two coordinates in kilometers (Haversine formula)
+function calculateDistance(lat1, lon1, lat2, lon2) {
+    const R = 6371; // Radius of the Earth in km
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = 
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    return R * c;
 }
 
 function calculateExperience(graduationYear) {

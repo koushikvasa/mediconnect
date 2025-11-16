@@ -35,7 +35,7 @@ import ClinicalNexusAcademy from './components/ClinicalNexusAcademy.jsx';
 import freeMapsService from './services/freeMapsService';
 
 // Import Map Component
-import MapComponent from './components/MapComponent';
+import NewMapComponent from './components/NewMapComponent';
 
 // Import CMS API Service
 import { cmsApiService } from './services/cmsApiService';
@@ -638,17 +638,33 @@ function App() {
     const handleShowMap = async (doctors = null) => {
         setMapLoading(true);
         try {
-            if (doctors) {
-                setMapProviders(doctors);
-                if (doctors.length > 0 && doctors[0].coordinates) {
-                    setMapCenter([doctors[0].coordinates.lat, doctors[0].coordinates.lng]);
-                }
-            } else if (doctorMatches.length > 0) {
-                setMapProviders(doctorMatches);
-                if (doctorMatches[0].coordinates) {
-                    setMapCenter([doctorMatches[0].coordinates.lat, doctorMatches[0].coordinates.lng]);
+            const doctorsToShow = doctors || doctorMatches;
+            
+            if (doctorsToShow && doctorsToShow.length > 0) {
+                setMapProviders(doctorsToShow);
+                
+                // Calculate center from all valid coordinates
+                const doctorsWithCoords = doctorsToShow.filter(d => 
+                    d.coordinates && 
+                    d.coordinates.lat && 
+                    d.coordinates.lng &&
+                    !isNaN(d.coordinates.lat) &&
+                    !isNaN(d.coordinates.lng)
+                );
+                
+                if (doctorsWithCoords.length > 0) {
+                    // Calculate average center from all doctor coordinates
+                    const avgLat = doctorsWithCoords.reduce((sum, d) => sum + d.coordinates.lat, 0) / doctorsWithCoords.length;
+                    const avgLng = doctorsWithCoords.reduce((sum, d) => sum + d.coordinates.lng, 0) / doctorsWithCoords.length;
+                    setMapCenter([avgLat, avgLng]);
+                    console.log(`📍 Map center calculated from ${doctorsWithCoords.length} doctors: [${avgLat.toFixed(6)}, ${avgLng.toFixed(6)}]`);
+                } else if (doctorsToShow[0]?.coordinates) {
+                    // Fallback to first doctor's coordinates
+                    setMapCenter([doctorsToShow[0].coordinates.lat, doctorsToShow[0].coordinates.lng]);
+                    console.log(`📍 Map center set to first doctor: [${doctorsToShow[0].coordinates.lat}, ${doctorsToShow[0].coordinates.lng}]`);
                 }
             }
+            
             setShowMap(true);
         } catch (error) {
             console.error('Error showing map:', error);
@@ -858,6 +874,30 @@ function App() {
                 const top10Doctors = result.matches.slice(0, 10);
                 setDoctorMatches(top10Doctors);
                 
+                // Calculate map center from all valid doctor coordinates
+                const doctorsWithCoords = top10Doctors.filter(d => 
+                    d.coordinates && 
+                    d.coordinates.lat && 
+                    d.coordinates.lng &&
+                    !isNaN(d.coordinates.lat) &&
+                    !isNaN(d.coordinates.lng)
+                );
+                
+                if (doctorsWithCoords.length > 0) {
+                    // Calculate average center from all doctor coordinates
+                    const avgLat = doctorsWithCoords.reduce((sum, d) => sum + d.coordinates.lat, 0) / doctorsWithCoords.length;
+                    const avgLng = doctorsWithCoords.reduce((sum, d) => sum + d.coordinates.lng, 0) / doctorsWithCoords.length;
+                    setMapCenter([avgLat, avgLng]);
+                    console.log(`📍 Map center set to average of ${doctorsWithCoords.length} doctors: [${avgLat.toFixed(6)}, ${avgLng.toFixed(6)}]`);
+                } else if (top10Doctors.length > 0 && top10Doctors[0].coordinates) {
+                    // Fallback to first doctor's coordinates
+                    setMapCenter([top10Doctors[0].coordinates.lat, top10Doctors[0].coordinates.lng]);
+                    console.log(`📍 Map center set to first doctor: [${top10Doctors[0].coordinates.lat}, ${top10Doctors[0].coordinates.lng}]`);
+                } else if (processedLocation) {
+                    // If no valid coordinates, the map component will geocode the search location
+                    console.log(`📍 No valid doctor coordinates, map will geocode search location: ${processedLocation}`);
+                }
+                
                 // Also store specialty match information for display
                 setSpecialtyMatch({
                     recommendedSpecialty: specialtyRecommendation.recommendedSpecialty,
@@ -866,10 +906,31 @@ function App() {
                 });
                 
                 console.log(`✅ Found ${top10Doctors.length} doctors with specialty: ${specialtyRecommendation.recommendedSpecialty}`);
-                console.log('📍 Doctor coordinates:', top10Doctors.map(d => ({
+                console.log('📍 Doctor coordinates (DETAILED LOG):', top10Doctors.map(d => ({
                     name: d.name,
-                    coordinates: d.coordinates
+                    address: d.address,
+                    location: d.location,
+                    city: d.location?.split(',')[0] || 'unknown',
+                    state: d.location?.split(',')[1]?.trim() || 'unknown',
+                    coordinates: d.coordinates,
+                    coordLat: d.coordinates?.lat,
+                    coordLng: d.coordinates?.lng,
+                    isFairfax: d.coordinates?.lat === 38.8462 && d.coordinates?.lng === -77.3064
                 })));
+                
+                // Check if all coordinates are Fairfax (this would be a bug)
+                const allFairfax = top10Doctors.every(d => 
+                    d.coordinates?.lat === 38.8462 && d.coordinates?.lng === -77.3064
+                );
+                if (allFairfax && top10Doctors.length > 0) {
+                    console.error('⚠️⚠️⚠️ WARNING: All doctors have Fairfax coordinates! This indicates a geocoding bug.');
+                    console.error('First doctor details:', {
+                        name: top10Doctors[0].name,
+                        address: top10Doctors[0].address,
+                        location: top10Doctors[0].location,
+                        coordinates: top10Doctors[0].coordinates
+                    });
+                }
             } else {
                 setAuthError(result.error || 'No doctors found for the recommended specialty. Please try different search criteria.');
                 setDoctorMatches([]);
@@ -946,24 +1007,22 @@ function App() {
         console.log('\n2. 🌐 GOOGLE GENAI SDK TESTING:');
 
         try {
-            const { GoogleGenAI } = await import('@google/genai');
-            const ai = new GoogleGenAI({
-                apiKey: API_KEY,
-            });
+            const { GoogleGenerativeAI } = await import('@google/generative-ai');
+            const ai = new GoogleGenerativeAI(API_KEY);
 
-            const models = ['gemini-2.0-flash', 'gemini-1.5-flash'];
+            const models = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro', 'gemini-pro'];
 
             for (const modelName of models) {
                 try {
                     console.log(`   Testing: ${modelName}...`);
 
-                    const response = await ai.models.generateContent({
-                        model: modelName,
-                        contents: "Respond with 'SUCCESS' if working.",
-                    });
+                    // Use same API as backend: getGenerativeModel() then generateContent()
+                    const model = ai.getGenerativeModel({ model: modelName });
+                    const result = await model.generateContent("Respond with 'SUCCESS' if working.");
+                    const responseText = result.response.text();
 
-                    console.log(`   ✅ ${modelName}: WORKS! Response: "${response.text}"`);
-                    alert(`🎉 GOOGLE GENAI SDK SUCCESS!\n\nModel: ${modelName}\nResponse: ${response.text}\n\nYour AI service is working!`);
+                    console.log(`   ✅ ${modelName}: WORKS! Response: "${responseText}"`);
+                    alert(`🎉 GOOGLE GENAI SDK SUCCESS!\n\nModel: ${modelName}\nResponse: ${responseText}\n\nYour AI service is working!`);
                     return;
 
                 } catch (error) {
@@ -2903,7 +2962,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                     <div className="precision-match-content">
                         <div className="precision-match-header">
                             <h2>
-                                <FaSearch className="mr-2" />
+                                <FaSearch style={{ flexShrink: 0, width: '20px', height: '20px' }} />
                                 Precision Consult Match
                             </h2>
                             <button
@@ -2938,7 +2997,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                     borderRadius: '12px',
                                     marginBottom: '16px'
                                 }}>
-                                    <FaSpinner className="spinner" style={{ marginRight: '8px' }} />
+                                    <FaSpinner className="spinner" style={{ marginRight: '8px', flexShrink: 0, width: '18px', height: '18px' }} />
                                     <span>Getting AI specialty recommendation...</span>
                                 </div>
                             )}
@@ -2953,8 +3012,8 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                     marginBottom: '16px',
                                     boxShadow: '0 2px 8px rgba(76, 175, 80, 0.15)'
                                 }}>
-                                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: '8px' }}>
-                                        <FaRobot style={{ color: '#4caf50', marginRight: '8px', fontSize: '18px' }} />
+                                    <div style={{ display: 'flex', alignItems: 'center', marginBottom: '8px', gap: '10px' }}>
+                                        <FaRobot style={{ color: '#4caf50', flexShrink: 0, width: '18px', height: '18px' }} />
                                         <h4 style={{ margin: 0, color: '#2e7d32', fontSize: '16px', fontWeight: 'bold' }}>
                                             🎯 AI Recommended Specialty
                                         </h4>
@@ -2964,7 +3023,16 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                             {recommendedSpecialty.recommendedSpecialty}
                                         </p>
                                         <p style={{ margin: '4px 0', fontSize: '13px', color: '#558b2f' }}>
-                                            Confidence: {Math.round(recommendedSpecialty.confidence * 100)}%
+                                            Confidence: {typeof recommendedSpecialty.confidence === 'number' 
+                                                ? Math.round(recommendedSpecialty.confidence * 100) 
+                                                : typeof recommendedSpecialty.confidence === 'string' && recommendedSpecialty.confidence === 'high'
+                                                ? '85'
+                                                : typeof recommendedSpecialty.confidence === 'string' && recommendedSpecialty.confidence === 'medium'
+                                                ? '70'
+                                                : typeof recommendedSpecialty.confidence === 'string' && recommendedSpecialty.confidence === 'low'
+                                                ? '50'
+                                                : Math.round(parseFloat(recommendedSpecialty.confidence || 0.7) * 100)
+                                            }%
                                         </p>
                                         <p style={{ margin: '8px 0', fontSize: '13px', color: '#33691e', fontStyle: 'italic' }}>
                                             💡 {recommendedSpecialty.rationale}
@@ -3015,10 +3083,44 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                 </div>
                             )}
 
+                            {/* Show loading spinner after confidence score while finding doctors */}
+                            {recommendedSpecialty && recommendedSpecialty.recommendedSpecialty && matchLoading && doctorMatches.length === 0 && (
+                                <div style={{
+                                    padding: '32px',
+                                    textAlign: 'center',
+                                    backgroundColor: '#f9fafb',
+                                    borderRadius: '12px',
+                                    marginBottom: '24px',
+                                    border: '1px solid #e5e7eb'
+                                }}>
+                                    <FaSpinner className="spinner" style={{
+                                        width: '32px',
+                                        height: '32px',
+                                        color: '#4f46e5',
+                                        marginBottom: '16px'
+                                    }} />
+                                    <p style={{
+                                        margin: '0 0 8px 0',
+                                        fontSize: '16px',
+                                        fontWeight: '600',
+                                        color: '#1f2937'
+                                    }}>
+                                        Finding Matching Doctors...
+                                    </p>
+                                    <p style={{
+                                        margin: '0',
+                                        fontSize: '14px',
+                                        color: '#6b7280'
+                                    }}>
+                                        Searching for {recommendedSpecialty.recommendedSpecialty} specialists near you and preparing map...
+                                    </p>
+                                </div>
+                            )}
+
                             {doctorMatches.length === 0 && !recommendedSpecialty ? (
                                 <div className="match-form">
                                     <div className="disclaimer">
-                                        <FaInfoCircle />
+                                        <FaInfoCircle style={{ flexShrink: 0, width: '18px', height: '18px' }} />
                                         <span>AI-powered matching analyzes your symptoms to find the most suitable specialists</span>
                                     </div>
 
@@ -3188,7 +3290,16 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                                     {recommendedSpecialty.recommendedSpecialty}
                                                 </p>
                                                 <p style={{ margin: '4px 0', fontSize: '14px', color: '#666' }}>
-                                                    <strong>Confidence:</strong> {recommendedSpecialty.confidence || 'high'}
+                                                    <strong>Confidence:</strong> {typeof recommendedSpecialty.confidence === 'number' 
+                                                        ? Math.round(recommendedSpecialty.confidence * 100) + '%'
+                                                        : typeof recommendedSpecialty.confidence === 'string' && recommendedSpecialty.confidence === 'high'
+                                                        ? '85%'
+                                                        : typeof recommendedSpecialty.confidence === 'string' && recommendedSpecialty.confidence === 'medium'
+                                                        ? '70%'
+                                                        : typeof recommendedSpecialty.confidence === 'string' && recommendedSpecialty.confidence === 'low'
+                                                        ? '50%'
+                                                        : Math.round(parseFloat(recommendedSpecialty.confidence || 0.7) * 100) + '%'
+                                                    }
                                                 </p>
                                                 <p style={{ margin: '8px 0 0 0', fontSize: '14px', color: '#555', fontStyle: 'italic' }}>
                                                     💡 {recommendedSpecialty.rationale || 'Based on your symptoms and medical information'}
@@ -3222,12 +3333,13 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                                 <FaMapMarkerAlt style={{ marginRight: '8px', color: '#4caf50' }} />
                                                 Doctor Locations on Map
                                             </h4>
-                                            <MapComponent
-                                                key={`map-${doctorMatches.length}-${doctorMatches[0]?.id || 'default'}`}
+                                            <NewMapComponent
+                                                key={`new-map-${doctorMatches.length}-${mapCenter[0]}-${mapCenter[1]}`}
                                                 providers={doctorMatches}
-                                                center={doctorMatches[0]?.coordinates ? [doctorMatches[0].coordinates.lat, doctorMatches[0].coordinates.lng] : [40.7128, -74.0060]}
-                                                height="400px"
-                                                userLocation={null}
+                                                center={mapCenter}
+                                                height="500px"
+                                                zoom={13}
+                                                searchLocation={matchCriteria.location}
                                             />
                                             <div style={{ 
                                                 marginTop: '12px', 
@@ -3268,7 +3380,10 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                                                 }}
                                                             />
                                                             <div className="match-badge">
-                                                                {doctor.matchPercentage}% Match
+                                                                {typeof doctor.matchPercentage === 'number' 
+                                                                    ? Math.round(doctor.matchPercentage) 
+                                                                    : Math.round(parseFloat(doctor.matchPercentage || 0))
+                                                                }% Match
                                                             </div>
                                                         </div>
                                                         <div className="doctor-info">
@@ -3277,7 +3392,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                                             <p className="subspecialty">{doctor.subSpecialty}</p>
                                                             <div className="rating">
                                                                 <FaStar className="star" />
-                                                                <span>{doctor.rating}</span>
+                                                                <span>{typeof doctor.rating === 'number' ? doctor.rating.toFixed(1) : parseFloat(doctor.rating || 0).toFixed(1)}</span>
                                                                 <span className="reviews">({doctor.experience * 10}+ reviews)</span>
                                                             </div>
                                                         </div>
@@ -3311,11 +3426,21 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                                                     <div className="conditions">
                                                         <strong>Specializes in:</strong>
                                                         <div className="condition-tags">
+                                                            {doctor.subSpecialty ? (
+                                                                <span className="condition-tag" style={{ fontWeight: '600', backgroundColor: '#e0e7ff', color: '#4f46e5' }}>
+                                                                    {doctor.subSpecialty}
+                                                                </span>
+                                                            ) : null}
                                                             {(doctor.conditions || []).slice(0, 3).map(condition => (
                                                                 <span key={condition} className="condition-tag">
-                                {condition}
-                            </span>
+                                                                    {condition}
+                                                                </span>
                                                             ))}
+                                                            {!doctor.subSpecialty && (!doctor.conditions || doctor.conditions.length === 0) && (
+                                                                <span className="condition-tag">
+                                                                    {doctor.specialty || 'General Practice'}
+                                                                </span>
+                                                            )}
                                                         </div>
                                                     </div>
 
@@ -3397,7 +3522,7 @@ VITE_SUPABASE_ANON_KEY=your-anon-key-here`}
                             </button>
                         </div>
                         <div className="map-container">
-                            <MapComponent
+                            <NewMapComponent
                                 providers={mapProviders}
                                 center={mapCenter}
                                 height="500px"
