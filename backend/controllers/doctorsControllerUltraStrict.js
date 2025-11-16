@@ -438,6 +438,10 @@ async function getFallbackCoordinates(city, state) {
         'ARLINGTON': { lat: 38.8816, lng: -77.0910 }, // Default to VA Arlington
         'FAIRFAX': { lat: 38.8462, lng: -77.3064 },
         'ALEXANDRIA': { lat: 38.8048, lng: -77.0469 },
+        'RESTON': { lat: 38.9586, lng: -77.3570 },
+        'HERNDON': { lat: 38.9696, lng: -77.3861 },
+        'VIENNA': { lat: 38.9012, lng: -77.2653 },
+        'MCLEAN': { lat: 38.9343, lng: -77.1775 },
         'BOSTON': { lat: 42.3601, lng: -71.0589 },
         'CHICAGO': { lat: 41.8781, lng: -87.6298 }
     };
@@ -515,7 +519,16 @@ async function getCoordinates(doctor) {
         
         // Validate coordinates match the doctor's actual city/state from CSV
         // This ensures Arlington doctors don't get Fairfax coordinates and vice versa
-        const validatedCoords = await validateCoordinates(coords, city, state);
+        const validatedCoords = await validateCoordinates(coords, city, state, address_line_1);
+        
+        // If validation corrected the coordinates, clear the cache to prevent future wrong lookups
+        if (validatedCoords.lat !== coords.lat || validatedCoords.lng !== coords.lng) {
+            const cacheKey = address_line_1 && address_line_1.trim()
+                ? `${address_line_1.trim().toUpperCase()}, ${city.toUpperCase()}, ${state.toUpperCase()}`
+                : `${city.toUpperCase()}, ${state.toUpperCase()}`;
+            geocodingCache.delete(cacheKey);
+            console.log(`🗑️ Cleared incorrect geocoding cache for ${city}, ${state}`);
+        }
         
         // Return validated coordinates - each doctor will have coordinates matching their city
         return validatedCoords;
@@ -528,7 +541,7 @@ async function getCoordinates(doctor) {
 }
 
 // Validate that coordinates match the doctor's actual city/state from CSV
-async function validateCoordinates(coords, doctorCity, doctorState) {
+async function validateCoordinates(coords, doctorCity, doctorState, address = '') {
     const cityUpper = (doctorCity || '').toUpperCase().trim();
     const stateUpper = (doctorState || '').toUpperCase().trim();
     
@@ -550,21 +563,67 @@ async function validateCoordinates(coords, doctorCity, doctorState) {
         'MANASSAS': { lat: 38.7509, lng: -77.4753 }
     };
     
-    // Check if doctor's city is in our known list
-    for (const [knownCity, expectedCoords] of Object.entries(cityCoordinates)) {
-        if (cityUpper.includes(knownCity)) {
-            // Calculate distance between geocoded coordinates and expected city coordinates
-            const distance = calculateDistance(coords.lat, coords.lng, expectedCoords.lat, expectedCoords.lng);
-            
-            // If coordinates are more than 20km away from expected city center, they're likely wrong
-            if (distance > 20) {
-                console.warn(`⚠️ Doctor in ${doctorCity}, ${doctorState} got coordinates ${distance.toFixed(2)}km away from city center. Using city center coordinates.`);
-                return expectedCoords;
-            }
-            
-            // Coordinates are within reasonable distance of the city - they're valid
-            return coords;
+    // Find the matching city (use exact match or contains match)
+    let matchedCity = null;
+    let expectedCoords = null;
+    
+    for (const [knownCity, cityCoords] of Object.entries(cityCoordinates)) {
+        // Use exact match or if doctor's city contains known city name (e.g., "UPPER ARLINGTON" contains "ARLINGTON")
+        if (cityUpper === knownCity || cityUpper.includes(knownCity) || knownCity.includes(cityUpper.split(' ')[0])) {
+            matchedCity = knownCity;
+            expectedCoords = cityCoords;
+            break;
         }
+    }
+    
+    if (matchedCity && expectedCoords) {
+        // Calculate distance between geocoded coordinates and expected city coordinates
+        const distance = calculateDistance(coords.lat, coords.lng, expectedCoords.lat, expectedCoords.lng);
+        
+        // Check if coordinates match OTHER nearby cities (like Fairfax for Reston)
+        // This prevents Reston from getting Fairfax coordinates
+        let closestOtherCity = null;
+        let closestOtherDistance = Infinity;
+        
+        for (const [otherCity, otherCoords] of Object.entries(cityCoordinates)) {
+            if (otherCity !== matchedCity) {
+                const otherDistance = calculateDistance(coords.lat, coords.lng, otherCoords.lat, otherCoords.lng);
+                // Track the closest other city
+                if (otherDistance < closestOtherDistance) {
+                    closestOtherDistance = otherDistance;
+                    closestOtherCity = otherCity;
+                }
+            }
+        }
+        
+        // If coordinates are closer to another city than the expected city, they're wrong
+        // Use a tighter threshold (8km) to catch cases like Reston vs Fairfax (13km apart)
+        if (closestOtherCity && closestOtherDistance < distance && closestOtherDistance < 8) {
+            console.warn(`⚠️ Doctor in ${doctorCity}, ${doctorState} got coordinates closer to ${closestOtherCity} (${closestOtherDistance.toFixed(2)}km) than ${matchedCity} (${distance.toFixed(2)}km). Using ${matchedCity} city center coordinates.`);
+            return expectedCoords;
+        }
+        
+        // Special case: If coordinates exactly match another city's center, they're definitely wrong
+        for (const [otherCity, otherCoords] of Object.entries(cityCoordinates)) {
+            if (otherCity !== matchedCity) {
+                const exactMatch = Math.abs(coords.lat - otherCoords.lat) < 0.0001 && 
+                                  Math.abs(coords.lng - otherCoords.lng) < 0.0001;
+                if (exactMatch) {
+                    console.warn(`⚠️ Doctor in ${doctorCity}, ${doctorState} got exact coordinates of ${otherCity} center. Using ${matchedCity} city center coordinates instead.`);
+                    return expectedCoords;
+                }
+            }
+        }
+        
+        // If coordinates are more than 15km away from expected city center, they're likely wrong
+        // Reduced from 20km to 15km for stricter validation
+        if (distance > 15) {
+            console.warn(`⚠️ Doctor in ${doctorCity}, ${doctorState} got coordinates ${distance.toFixed(2)}km away from city center. Using city center coordinates.`);
+            return expectedCoords;
+        }
+        
+        // Coordinates are within reasonable distance of the correct city - they're valid
+        return coords;
     }
     
     // City not in known list - coordinates are probably fine, return as-is
