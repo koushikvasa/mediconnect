@@ -272,6 +272,10 @@ const NewMapComponent = ({ providers, center, zoom = 13, height = '500px', searc
     }, [validProviders, center, geocodedLocation, searchLocation, selectedProvider, geocodingLocation]);
 
     if (!mapUrl) {
+        // Default map if no URL is set yet
+        const defaultCenter = center && center.length === 2 ? center : [40.7128, -74.0060];
+        const defaultUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${defaultCenter[1] - 0.01},${defaultCenter[0] - 0.01},${defaultCenter[1] + 0.01},${defaultCenter[0] + 0.01}&layer=mapnik&marker=${defaultCenter[0]},${defaultCenter[1]}`;
+        
         return (
             <div style={{
                 height,
@@ -282,9 +286,31 @@ const NewMapComponent = ({ providers, center, zoom = 13, height = '500px', searc
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#6b7280'
+                color: '#6b7280',
+                flexDirection: 'column',
+                gap: '12px'
             }}>
                 <div>Loading map...</div>
+                {(geocodingLocation || geocodingProviders) && (
+                    <div style={{ fontSize: '12px', color: '#9ca3af' }}>
+                        {geocodingLocation && 'Geocoding location...'}
+                        {geocodingProviders && `Geocoding ${providers?.length || 0} provider(s)...`}
+                    </div>
+                )}
+                <iframe
+                    src={defaultUrl}
+                    style={{
+                        width: '100%',
+                        height: '100%',
+                        border: 'none',
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        opacity: 0.5
+                    }}
+                    title="Loading Map"
+                    allowFullScreen
+                />
             </div>
         );
     }
@@ -302,7 +328,45 @@ const NewMapComponent = ({ providers, center, zoom = 13, height = '500px', searc
                 }}
                 title="Doctor Locations Map"
                 allowFullScreen
+                loading="lazy"
+                onError={(e) => {
+                    console.error('❌ Map iframe failed to load:', e);
+                }}
+                onLoad={() => {
+                    console.log('✅ Map iframe loaded successfully');
+                }}
             />
+            
+            {/* Loading indicator */}
+            {(geocodingLocation || geocodingProviders) && (
+                <div style={{
+                    position: 'absolute',
+                    top: '12px',
+                    left: '12px',
+                    backgroundColor: 'rgba(255, 255, 255, 0.95)',
+                    padding: '12px 16px',
+                    borderRadius: '8px',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+                    zIndex: 1001,
+                    fontSize: '13px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px'
+                }}>
+                    <div style={{
+                        width: '16px',
+                        height: '16px',
+                        border: '2px solid #e5e7eb',
+                        borderTop: '2px solid #4f46e5',
+                        borderRadius: '50%',
+                        animation: 'spin 0.8s linear infinite'
+                    }}></div>
+                    <span>
+                        {geocodingLocation && 'Geocoding location...'}
+                        {geocodingProviders && `Geocoding ${providers?.length || 0} provider(s)...`}
+                    </span>
+                </div>
+            )}
 
             {/* Provider list overlay */}
             {validProviders.length > 0 && (
